@@ -15,8 +15,6 @@ dashboard pemrosesan bertab **Crop | Warna | AI**, teks
 seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.4.0.html`](docs/assets/pratinjau-ui-v1.4.0.html).
 
 ## Fitur
-
-### Fitur
 - **Crop AI** — deteksi subjek on-device (ML Kit + OpenCV), 3 kandidat
   gaya (Seimbang / Sinematik / Minimalis) dengan skor komposisi,
   rasio 4:5 · 1:1 · 3:4 · 16:9 · 9:16, preset platform
