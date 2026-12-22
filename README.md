@@ -1,6 +1,6 @@
 # FRAME AI
 
-![Version](https://img.shields.io/badge/version-1.4.0-C9A15A)
+![Version](https://img.shields.io/badge/version-1.5.0-C9A15A)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-14120F)
 ![Architecture](https://img.shields.io/badge/arch-arm64--v8a-14120F)
@@ -10,9 +10,9 @@ dan memperbagus gambarnya. **100% offline di perangkat** — tanpa biaya
 API, tanpa iklan, tanpa akun, tanpa upload foto. Jaringan hanya dipakai
 untuk mengunduh model AI satu klik.
 
-Antarmuka elegan minimalis (arang hangat + satu aksen brass), satu
-dashboard pemrosesan bertab **Crop | Warna | AI**, teks
-seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.4.0.html`](docs/assets/pratinjau-ui-v1.4.0.html).
+Antarmuka Hybrid Premium Liquid Glass (arang hangat + satu aksen
+brass), navigasi **Kamera | Galeri | Pengaturan**, satu dashboard
+pemrosesan bertab **Crop | Warna | AI**, teks seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.5.0.html`](docs/assets/pratinjau-ui-v1.5.0.html).
 
 ## Fitur
 - **Crop AI** — deteksi subjek on-device (ML Kit + OpenCV), 3 kandidat
@@ -20,7 +20,13 @@ seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.4.0.html`](docs/assets/p
   rasio 4:5 · 1:1 · 3:4 · 16:9 · 9:16, preset platform
   TikTok/Reels/Shorts/Feed dengan safe-area, frame bisa digeser,
   dicubit, dan subjek dipilih dengan ketukan.
-- **Warna** — enhance terukur dari statistik foto: vibrance selektif
+- **Galeri perangkat** — jelajahi foto lokal via MediaStore: Terbaru,
+  Album, Favorit, viewer fullscreen, cari/urut/multi-select, hapus &
+  favorit lewat dialog sistem, edit di editor bersama.
+- **Warna + AI Color Intelligence** — mode Manual | AI; AI menganalisis
+  eksposur, white balance, kontras, clipping, saturasi, dan kulit di
+  perangkat lalu merekomendasikan penyesuaian (tidak memaksa, manual
+  tetap utuh). Enhance terukur: enhance terukur dari statistik foto: vibrance selektif
   (kulit dilindungi), kurva kontras S, white balance parsial, preset
   Natural / Cinematic / Vivid / Mono, slider intensitas,
   tekan-tahan untuk banding sebelum/sesudah.
@@ -31,6 +37,8 @@ seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.4.0.html`](docs/assets/p
   Kelima model menjalankan inferensi AI sungguhan di perangkat:
   Real-ESRGAN upscale, LaMa hapus objek (coret manual), SCUNet denoise,
   NAFNet deblur, DDColor colorize.
+- **Tentang** — pengenalan aplikasi & developer DF4TECH dengan logo
+  dan banner resmi, dari Pengaturan.
 - Hasil disimpan sebagai JPEG terpisah ke `Pictures/FRAME AI`;
   foto asli tidak pernah diubah.
 

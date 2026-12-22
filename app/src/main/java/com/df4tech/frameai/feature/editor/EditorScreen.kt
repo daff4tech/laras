@@ -510,6 +510,44 @@ private fun CropTab(vm: CameraViewModel, e: EditorUiState,
 // ---------------- Tab Warna ----------------
 @Composable
 private fun WarnaTab(vm: CameraViewModel, e: EditorUiState) {
+    // Manual | AI (v1.5.0): AI merekomendasikan, manual tetap utuh.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
+            TextAction("Manual", selected = !e.colorModeAi) { vm.setColorModeAi(false) }
+            TextAction("AI", selected = e.colorModeAi) { vm.setColorModeAi(true) }
+        }
+        if (e.colorModeAi) TextAction("Reset") { vm.resetColorAdjustments() }
+    }
+    HairlineDivider()
+    Spacer(Modifier.height(Glass.SpaceSm))
+    if (e.colorModeAi) {
+        val rec = e.colorRecommendation
+        if (rec == null) {
+            Text("Analisis warna tidak tersedia.", color = Glass.TextMuted, fontSize = 13.sp)
+        } else {
+            Text(rec.strategy.labelId, color = Glass.TextPrimary, fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(Glass.SpaceXs))
+            Text(rec.explanationId, color = Glass.TextSecondary, fontSize = 13.sp,
+                lineHeight = 19.sp)
+            Spacer(Modifier.height(Glass.SpaceXs))
+            Text("Keyakinan ${(rec.confidence * 100).toInt()}% • saran ${rec.suggestedPreset.label} ${(rec.suggestedIntensity * 100).toInt()}%",
+                color = Glass.TextMuted, fontSize = 11.sp)
+            Spacer(Modifier.height(Glass.SpaceSm))
+            Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
+                TextAction("Terapkan saran", selected = true) { vm.acceptColorRecommendation() }
+                TextAction("Manual") { vm.setColorModeAi(false) }
+            }
+            Spacer(Modifier.height(Glass.SpaceSm))
+            AiOffsetSlider("Eksposur", e.aiExposureOffset) { vm.setAiOffsets(exposure = it) }
+            AiOffsetSlider("Warna", e.aiColorOffset) { vm.setAiOffsets(color = it) }
+            AiOffsetSlider("Kontras", e.aiContrastOffset) { vm.setAiOffsets(contrast = it) }
+        }
+        Spacer(Modifier.height(Glass.SpaceSm))
+        HairlineDivider()
+        Spacer(Modifier.height(Glass.SpaceSm))
+    }
     SectionLabel("PRESET")
     Spacer(Modifier.height(Glass.SpaceXs))
     EnhancePreset.entries.forEach { preset ->
@@ -539,6 +577,19 @@ private fun WarnaTab(vm: CameraViewModel, e: EditorUiState) {
         colors = SliderDefaults.colors(thumbColor = Glass.Accent,
             activeTrackColor = Glass.Accent, inactiveTrackColor = Glass.SurfaceRaised))
 
+}
+
+@Composable
+private fun AiOffsetSlider(label: String, value: Float, onChange: (Float) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Glass.TextSecondary, fontSize = 13.sp)
+        Text("${if (value > 0) "+" else ""}${(value * 100).toInt()}",
+            color = Glass.AccentSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+    Slider(value = value, onValueChange = onChange, valueRange = -0.5f..0.5f,
+        colors = SliderDefaults.colors(thumbColor = Glass.Accent,
+            activeTrackColor = Glass.Accent, inactiveTrackColor = Glass.SurfaceRaised))
 }
 
 // ---------------- Tab AI (di perangkat) ----------------

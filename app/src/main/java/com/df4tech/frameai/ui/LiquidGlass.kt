@@ -175,3 +175,58 @@ fun TextAction(
         )
     }
 }
+
+/**
+ * v1.5.0 Hybrid Premium Liquid Glass — token & komponen terpusat.
+ * Glass dipakai selektif untuk toolbar/nav/panel melayang: permukaan
+ * translucent netral + hairline + highlight tepi atas sangat tipis.
+ * Bukan backdrop blur penuh (Compose blur() memburamkan konten, bukan
+ * latar; blur latar asli butuh RenderEffect per-view yang mahal di
+ * atas preview kamera) — fallback translucent ini yang dipakai,
+ * sesuai brief 4.2. Foto/viewfinder tetap prioritas visual.
+ */
+object FrameType {
+    val Brand = 13.sp; val Title = 20.sp; val Body = 15.sp
+    val Label = 13.sp; val Caption = 11.sp
+}
+object FrameRadius { val Small = 10.dp; val Medium = 14.dp; val Large = 20.dp; val Pill = 50.dp }
+object FrameIcon { val Small = 18.dp; val Medium = 22.dp; val Large = 26.dp }
+
+/** Permukaan kaca satu lapis: translucent + hairline + highlight atas. */
+@Composable
+fun GlassSurface(
+    modifier: Modifier = Modifier,
+    radius: Dp = FrameRadius.Large,
+    alpha: Float = 0.72f,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier.clip(RoundedCornerShape(radius))
+            .background(Glass.panelBrush(alpha))
+            .border(1.dp, Glass.Hairline, RoundedCornerShape(radius)),
+        content = content,
+    )
+}
+
+/** Toolbar kaca melayang (nav bawah / bar aksi viewer). */
+@Composable
+fun GlassToolbar(
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    GlassSurface(modifier, radius = FrameRadius.Pill, alpha = 0.78f) {
+        androidx.compose.foundation.layout.Row(
+            Modifier.padding(horizontal = Glass.SpaceSm, vertical = Glass.SpaceXs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
+            content = content,
+        )
+    }
+}
+
+/** Indikator tab premium: garis brass bergerak (animasi di pemanggil). */
+@Composable
+fun PremiumTabIndicator(modifier: Modifier = Modifier) {
+    Box(modifier.width(22.dp).height(2.dp)
+        .clip(RoundedCornerShape(50)).background(Glass.Accent))
+}

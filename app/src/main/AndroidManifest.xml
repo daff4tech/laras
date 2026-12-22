@@ -7,6 +7,13 @@
     <!-- MediaStore insert needs this on API 26-28; scoped storage covers 29+. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <!-- Gallery (v1.5.0): browse device photos locally via MediaStore.
+         Requested only when the Gallery tab is opened. Android 14+
+         partial access uses READ_MEDIA_VISUAL_USER_SELECTED. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
     <application
         android:label="FRAME AI"

@@ -1,3 +1,48 @@
+# FRAME AI v1.5.0 (code12) — 2026-12-22
+
+Premium Photography Experience. Offline tetap mutlak: tidak ada cloud,
+akun, iklan, atau langganan. Jaringan hanya untuk unduh model.
+
+## Navigasi & desain
+- Destinasi utama Kamera | Galeri | Pengaturan dengan toolbar kaca
+  melayang di zona jempol; editor bersama dari kamera/galeri.
+- Hybrid Premium Liquid Glass: token warna/tipografi/spasi/radius/
+  ikon/motion terpusat, permukaan kaca translucent selektif + hairline,
+  arang hangat + brass, nol ungu/neon, tanpa kartu-dalam-kartu.
+- Animasi spring navigasi/tab/panel, reveal sebelum-sesudah, shutter,
+  hormati reduce-motion & battery saver.
+
+## Galeri perangkat (baru)
+- Foto lokal via MediaStore (bukan hanya Pictures/FRAME AI): Terbaru,
+  grid paging, Album, Favorit, viewer fullscreen pinch-zoom, info foto.
+- Cari, urut 6 opsi, multi-select + bagikan, hapus & favorit lewat
+  dialog sistem resmi (Android 11+; di bawahnya label jujur).
+- Izin ditolak/akses parsial/kosong/rusak ditangani; Photo Picker
+  sebagai alternatif akses terbatas. Edit membuka editor bersama,
+  hasil tersimpan terpisah, original tidak ditimpa.
+
+## AI Color Intelligence (baru)
+- Tab Warna: mode Manual | AI. Manual utuh (Natural/Cinematic/Vivid/
+  Mono + intensitas). AI menganalisis eksposur, white balance, kontras,
+  highlight/shadow, saturasi, clipping, dan kulit (statistik OpenCV/
+  klasik di perangkat, bukan model generatif) lalu merekomendasikan
+  strategi + parameter adaptif + penjelasan + keyakinan.
+- Rekomendasi tidak memaksa: terapkan saran, atur intensitas, geser
+  eksposur/warna/kontras, reset, kembali manual — reversibel.
+
+## Halaman Tentang (baru)
+- Dari Pengaturan: banner + logo D4TECH, pengenalan aplikasi dan
+  developer DF4TECH/Daffa, privasi, klaim perangkat, lisensi, tautan.
+
+## Dipertahankan
+- CameraX, crop AI 3 gaya, pipeline enhance, kelima model ONNX +
+  unduh satu klik SHA-256 + fallback berlabel, simpan JPEG 92 ke
+  Pictures/FRAME AI, crash reporter, keystore sama (install menimpa
+  v1.4.0).
+
+Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB,
+Android 16). Belum diuji di perangkat lain.
+
 # Changelog
 
 # FRAME AI v1.4.0 (code11) — 100% di perangkat

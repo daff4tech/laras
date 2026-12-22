@@ -39,8 +39,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.df4tech.frameai.core.camera.CameraController
-import com.df4tech.frameai.feature.editor.EditorScreen
-import com.df4tech.frameai.feature.settings.SettingsDialog
 import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.TextAction
 import androidx.compose.ui.graphics.Brush
@@ -65,12 +63,11 @@ import kotlinx.coroutines.launch
  * The viewfinder shows only the single subject point.
  */
 @Composable
-fun CameraScreen(vm: CameraViewModel) {
+fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}, onOpenSettings: () -> Unit = {}) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val state by vm.state.collectAsStateWithLifecycle()
     val editor by vm.editor.collectAsStateWithLifecycle()
-    var showSettings by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // All remember/launcher state is declared BEFORE the editor early
@@ -97,12 +94,6 @@ fun CameraScreen(vm: CameraViewModel) {
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
-    }
-
-    // Gallery pick needs no permission (system picker grants the URI).
-    val galleryLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) vm.openEditor(uri)
     }
 
     val controller = remember { CameraController(context) }
@@ -135,26 +126,7 @@ fun CameraScreen(vm: CameraViewModel) {
         controller.setTargetRotation(displayRotation(context))
     }
 
-    if (showSettings) {
-        val models by vm.models.collectAsStateWithLifecycle()
-        val modelDownload by vm.modelDownload.collectAsStateWithLifecycle()
-        SettingsDialog(models, modelDownload,
-            onDismiss = { showSettings = false },
-            onResetLearning = { vm.resetLearning() },
-            onDownloadModel = { m -> vm.downloadModel(m) },
-            onDownloadAllModels = { vm.downloadAllModels() },
-            onCancelDownload = { vm.cancelModelDownload() },
-            onDeleteModel = { vm.deleteModel(it) })
-    }
     val reduceMotion = rememberReduceMotion()
-    AnimatedVisibility(visible = editor.open,
-        enter = if (reduceMotion) fadeIn() else
-            slideInVertically(spring(stiffness = 260f)) { it / 6 } + fadeIn(),
-        exit = if (reduceMotion) fadeOut() else
-            slideOutVertically(spring(stiffness = 300f)) { it / 6 } + fadeOut()) {
-        EditorScreen(vm, editor)
-    }
-    if (editor.open) return
 
     if (!hasPermission) {
         Column(Modifier.fillMaxSize().background(Glass.Ink).padding(32.dp),
@@ -170,7 +142,7 @@ fun CameraScreen(vm: CameraViewModel) {
                 Text("Izinkan kamera", fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = { galleryLauncher.launch("image/*") },
+            OutlinedButton(onClick = onOpenGallery,
                 modifier = Modifier.heightIn(min = 52.dp)) {
                 Text("Galeri", color = Glass.TextPrimary)
             }
@@ -276,12 +248,8 @@ fun CameraScreen(vm: CameraViewModel) {
                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp))
                         .background(Glass.SurfaceRaised.copy(alpha = 0.65f))
                         .border(1.dp, Glass.Hairline, RoundedCornerShape(10.dp))
-                        .clickable {
-                            val uri = state.lastPhoto
-                            if (uri != null) vm.openEditor(uri)
-                            else galleryLauncher.launch("image/*")
-                        }, contentAlignment = Alignment.Center) {
-                        Text(if (state.lastPhoto != null) "Edit" else "Galeri",
+                        .clickable { onOpenGallery() }, contentAlignment = Alignment.Center) {
+                        Text("Galeri",
                             color = Glass.TextPrimary, fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold)
                     }
@@ -305,7 +273,7 @@ fun CameraScreen(vm: CameraViewModel) {
                     }
                 }
                 Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
-                    TextAction("Atur") { showSettings = true }
+                    TextAction("Atur") { onOpenSettings() }
                 }
             }
         }

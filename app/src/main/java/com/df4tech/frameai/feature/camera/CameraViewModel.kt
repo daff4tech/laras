@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.df4tech.frameai.core.composition.CropEngine
 import com.df4tech.frameai.core.enhance.EnhanceEngine
 import com.df4tech.frameai.core.enhance.EnhancePlanner
+import com.df4tech.frameai.core.enhance.ColorIntelligenceEngine
+import com.df4tech.frameai.core.enhance.ColorRecommendation
 import com.df4tech.frameai.core.storage.PhotoStore
 import com.df4tech.frameai.core.storage.SavedPhoto
 import com.df4tech.frameai.core.vision.ImageFeatureExtractor
@@ -73,6 +75,12 @@ data class EditorUiState(
     /** Brush radius, normalized to photo width. */
     val brushRadius: Float = 0.045f,
     val previewMs: Long = 0,
+    /** v1.5.0 AI Color Intelligence: Manual | AI, rekomendasi tidak memaksa. */
+    val colorModeAi: Boolean = false,
+    val colorRecommendation: ColorRecommendation? = null,
+    val aiExposureOffset: Float = 0f,
+    val aiColorOffset: Float = 0f,
+    val aiContrastOffset: Float = 0f,
     val saving: Boolean = false,
     val saved: SavedPhoto? = null,
     val message: String? = null,
@@ -286,6 +294,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             val subjects = detector.detectBitmap(bmp)
             if (gen != editorGeneration.get()) { bmp.recycle(); return@launch }
             val features = ImageFeatureExtractor.extract(bmp)
+            val colorRec = try { ColorIntelligenceEngine.recommend(bmp) } catch (_: Throwable) { null }
             val primary = subjects.maxByOrNull { it.prominence() }
             val aspect = _editor.value.aspect
             val candidates = CropEngine.generate(
@@ -296,7 +305,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 if (gen == editorGeneration.get() && it.sourceUri == uri) {
                     applied = true
                     it.copy(loading = false, sourceBitmap = bmp, subjects = subjects,
-                        primary = primary, features = features, candidates = candidates,
+                        primary = primary, features = features, candidates = candidates, colorRecommendation = colorRec,
                         message = if (primary == null)
                             "Subjek belum jelas — pilih manual"
                         else null)
@@ -569,8 +578,31 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun currentParams(f: SceneFeatures, e: EditorUiState): EnhanceParams =
-        PresetPlanner.apply(EnhancePlanner.plan(f, e.intensity), e.preset, f, e.intensity)
+    private fun currentParams(f: SceneFeatures, e: EditorUiState): EnhanceParams {
+        val manual = PresetPlanner.apply(
+            EnhancePlanner.plan(f, e.intensity), e.preset, f, e.intensity)
+        val rec = e.colorRecommendation
+        if (!e.colorModeAi || rec == null) return manual
+        // Jalur parameter AI di atas basis netral (bukan ditumpuk di atas
+        // koreksi planner agar tidak dobel); sharpen/denoise/straighten
+        // tetap dari planner karena statistik warna tidak mengukurnya.
+        val neutral = EnhanceParams(
+            exposureGain = 1f, contrastGain = 1f,
+            claheClip = manual.claheClip * 0.5f,
+            saturationGain = 1f, redGain = 1f, greenGain = 1f, blueGain = 1f,
+            sharpenAmount = manual.sharpenAmount,
+            denoiseStrength = manual.denoiseStrength,
+            straightenDeg = manual.straightenDeg,
+            summary = rec.explanationId,
+            vibranceAmount = 0.22f * e.intensity,
+            curveAmount = 0.28f * e.intensity)
+        val ai = rec.params.applyTo(neutral, rec.stats, scale = e.intensity)
+        return ai.copy(
+            exposureGain = (ai.exposureGain * (1f + e.aiExposureOffset)).coerceIn(0.5f, 1.9f),
+            saturationGain = if (e.preset == EnhancePreset.MONO) 0f
+                else (ai.saturationGain * (1f + e.aiColorOffset)).coerceIn(0f, 1.8f),
+            contrastGain = (ai.contrastGain * (1f + e.aiContrastOffset)).coerceIn(0.8f, 1.3f))
+    }
 
     fun selectAspect(aspect: AspectChoice) {
         val e = _editor.value
@@ -584,6 +616,34 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setIntensity(v: Float) {
         _editor.update { it.copy(intensity = v.coerceIn(0f, 1f), saved = null, aiResult = null) }
+        refreshPreview(debounceMs = 120)
+    }
+
+    /** Mode warna Manual|AI: switching reversibel, preferensi manual utuh. */
+    fun setColorModeAi(ai: Boolean) {
+        _editor.update { it.copy(colorModeAi = ai, saved = null, aiResult = null) }
+        refreshPreview()
+    }
+    /** Terima rekomendasi AI: preset + intensitas saran, tetap bisa diubah. */
+    fun acceptColorRecommendation() {
+        val rec = _editor.value.colorRecommendation ?: return
+        _editor.update { it.copy(colorModeAi = true, preset = rec.suggestedPreset,
+            intensity = rec.suggestedIntensity, aiExposureOffset = 0f,
+            aiColorOffset = 0f, aiContrastOffset = 0f, saved = null, aiResult = null,
+            message = "Rekomendasi AI diterapkan") }
+        refreshPreview()
+    }
+    fun resetColorAdjustments() {
+        _editor.update { it.copy(aiExposureOffset = 0f, aiColorOffset = 0f,
+            aiContrastOffset = 0f, saved = null, aiResult = null) }
+        refreshPreview()
+    }
+    fun setAiOffsets(exposure: Float? = null, color: Float? = null, contrast: Float? = null) {
+        _editor.update { it.copy(
+            aiExposureOffset = (exposure ?: it.aiExposureOffset).coerceIn(-0.5f, 0.5f),
+            aiColorOffset = (color ?: it.aiColorOffset).coerceIn(-0.5f, 0.5f),
+            aiContrastOffset = (contrast ?: it.aiContrastOffset).coerceIn(-0.5f, 0.5f),
+            saved = null, aiResult = null) }
         refreshPreview(debounceMs = 120)
     }
 
@@ -647,8 +707,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             // Preview on a downscaled copy (thermal-adaptive); export stays full-res.
             val previewSrc = downscaleForPreview(bmp)
             val cacheKey = listOf(crop.left, crop.top, crop.width, crop.height,
-                e.preset.name,
-                (e.intensity * 20).toInt(), previewSrc.width).joinToString("|")
+                e.preset.name, e.colorModeAi,
+                (e.intensity * 20).toInt(),
+                (e.aiExposureOffset * 20).toInt(), (e.aiColorOffset * 20).toInt(),
+                (e.aiContrastOffset * 20).toInt(),
+                previewSrc.width).joinToString("|")
             val cached = previewCache.get(cacheKey)
             val enhanced = cached ?: EnhanceEngine.cropAndEnhance(previewSrc, crop, params)
                 ?.also { previewCache.put(cacheKey, it) }
