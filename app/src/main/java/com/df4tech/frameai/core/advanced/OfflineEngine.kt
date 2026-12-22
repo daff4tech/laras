@@ -16,9 +16,9 @@ import org.opencv.photo.Photo
 import kotlin.math.roundToInt
 
 /**
- * Offline fallback image ops (OpenCV classical CV — honestly labeled in UI,
- * NOT the AI models). Used until an ONNX runtime is available for the
- * downloaded Real-ESRGAN/LaMa/DDColor/SCUNet models.
+ * Classical-CV fallback image ops (OpenCV — honestly labeled in UI, NOT
+ * the AI models). Used when a model is not downloaded yet or its ONNX
+ * inference fails; every result message names the fallback used.
  */
 object OfflineEngine {
 
@@ -83,33 +83,22 @@ object OfflineEngine {
     }
 
     /**
-     * Blend a cloud edit (max ~1024px, from <512 input) back to the original
-     * crop resolution: upscale result, add back high-frequency detail from
-     * the original. Honest limit: detail the model never saw cannot return;
-     * this only re-anchors texture/sharpness of unchanged areas.
+     * Light deblur fallback: strong unsharp mask (OpenCV classical CV,
+     * honestly labeled "Deblur OpenCV" in UI — NOT the NAFNet model).
+     * Cannot recover real motion blur; only re-crispens soft edges.
      */
-    fun blendBackToOriginal(edited: Bitmap, originalCrop: Bitmap): Bitmap {
-        val w = originalCrop.width; val h = originalCrop.height
-        val scaled = try {
-            if (edited.width == w && edited.height == h) edited
-            else Bitmap.createScaledBitmap(edited, w, h, true)
-        } catch (_: Throwable) { return edited }
-        if (!OpenCvInit.ready) return scaled
+    fun sharpenLight(source: Bitmap): Bitmap? {
+        if (!OpenCvInit.ready) return null
         return try {
-            val eMat = Mat(); val oMat = Mat(); val blur = Mat(); val detail = Mat()
-            val outMat = Mat()
+            val rgba = Mat(); val blur = Mat(); val sharp = Mat()
             try {
-                Utils.bitmapToMat(scaled, eMat)
-                Utils.bitmapToMat(originalCrop, oMat)
-                Imgproc.GaussianBlur(oMat, blur, Size(0.0, 0.0), 3.0)
-                Core.subtract(oMat, blur, detail)
-                Core.addWeighted(eMat, 1.0, detail, 0.35, 0.0, outMat)
-                val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                Utils.matToBitmap(outMat, out); out
-            } finally {
-                eMat.release(); oMat.release(); blur.release(); detail.release(); outMat.release()
-            }
-        } catch (_: Throwable) { scaled }
+                Utils.bitmapToMat(source, rgba)
+                Imgproc.GaussianBlur(rgba, blur, Size(0.0, 0.0), 1.6)
+                Core.addWeighted(rgba, 1.9, blur, -0.9, 0.0, sharp)
+                val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+                Utils.matToBitmap(sharp, out); out
+            } finally { rgba.release(); blur.release(); sharp.release() }
+        } catch (_: Throwable) { null }
     }
 
     /** Small edge-touching subjects = likely distractors (not the primary). */

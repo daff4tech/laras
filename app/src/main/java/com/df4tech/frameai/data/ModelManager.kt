@@ -20,10 +20,12 @@ import java.security.MessageDigest
  * settings to reclaim space.
  *
  * Runtime: ONNX Runtime Android 1.20.0 (official Maven Central AAR,
- * SHA-1 verified) is bundled since v1.3.1; Real-ESRGAN upscale inference
- * runs on-device when its model is downloaded, with the honest OpenCV
- * fallback otherwise. Other models are download-ready; their inference
- * paths land per-feature and UI labels stay honest until then.
+ * SHA-1 verified) is bundled since v1.3.1. Since v1.4.0 every catalog
+ * model has an on-device inference path (see OnnxModels/OnnxUpscale);
+ * when a model is missing or inference fails, the UI falls back to a
+ * labeled classical-CV op or asks for the download — never a fake label.
+ * This download is the app's only network use; photos never leave the
+ * device.
  */
 data class AiModel(
     val id: String, val label: String, val feature: String,
@@ -121,7 +123,7 @@ class ModelManager(context: Context) {
             conn = (URL(model.downloadUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000; readTimeout = 60_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "FRAME-AI/1.3.1 (Android)")
+                setRequestProperty("User-Agent", "FRAME-AI/1.4.0 (Android)")
             }
             if (conn.responseCode !in 200..299) {
                 return false to "${model.label}: unduh gagal, server menjawab HTTP ${conn.responseCode}. Coba lagi nanti."

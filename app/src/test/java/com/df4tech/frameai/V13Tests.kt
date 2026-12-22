@@ -3,11 +3,6 @@ package com.df4tech.frameai
 import com.df4tech.frameai.core.advanced.*
 import com.df4tech.frameai.core.composition.CropEngine
 import com.df4tech.frameai.core.enhance.EnhancePlanner
-import com.df4tech.frameai.core.online.OnlineClient
-import com.df4tech.frameai.core.online.OnlineFeature
-import com.df4tech.frameai.core.online.OnlineProtocol
-import com.df4tech.frameai.core.online.ProviderConfig
-import com.df4tech.frameai.data.SecretCrypto
 import com.df4tech.frameai.domain.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -36,8 +31,6 @@ class V13Tests {
             assertEquals(1f, zero.saturationGain, 0.001f)
             assertEquals(0f, zero.vignetteAmount, 0.001f)
         }
-        val custom = CustomPreset("Tes", 1.4f, 1.1f, 1.05f).applyTo(base, 1f)
-        assertTrue(custom.saturationGain > base.saturationGain)
     }
 
     @Test fun platformSafeAreaGeometry() {
@@ -100,75 +93,6 @@ class V13Tests {
         assertEquals(NormRect(0.1f, 0.1f, 0.9f, 0.8f), union)
     }
 
-    @Test fun onlineRequestSerialization() {
-        val json = OnlineProtocol.requestMetadataJson(
-            OnlineFeature.INPAINT, "hapus \"orang\" di kiri\nsekarang", "model-x")
-        assertTrue(json.contains("\"feature\":\"inpaint\""))
-        assertTrue(json.contains("\\\"orang\\\""))
-        assertTrue(json.contains("\\n"))
-        assertEquals("inpaint", OnlineProtocol.extractStringField(json, "feature"))
-        assertEquals("hapus \"orang\" di kiri\nsekarang",
-            OnlineProtocol.extractStringField(json, "prompt"))
-    }
-
-    @Test fun onlineResponseParsing() {
-        val b64 = "A".repeat(200)
-        val r1 = OnlineProtocol.parseResponse(200, "{\"image_base64\":\"$b64\"}")
-        assertTrue(r1 is OnlineProtocol.ParsedResponse.Base64Image)
-        val r2 = OnlineProtocol.parseResponse(200,
-            "{\"data\":[{\"b64_json\":\"$b64\"}]}")
-        assertTrue(r2 is OnlineProtocol.ParsedResponse.Base64Image)
-        val r3 = OnlineProtocol.parseResponse(200,
-            "{\"image_url\":\"https://cdn.example/hasil.jpg\"}")
-        assertTrue(r3 is OnlineProtocol.ParsedResponse.ImageUrl)
-        val r4 = OnlineProtocol.parseResponse(401, "{\"error\":\"key tidak valid\"}")
-        assertTrue(r4 is OnlineProtocol.ParsedResponse.Error)
-        assertEquals("key tidak valid", (r4 as OnlineProtocol.ParsedResponse.Error).message)
-        val r5 = OnlineProtocol.parseResponse(500, "<html>oops</html>")
-        assertTrue(r5 is OnlineProtocol.ParsedResponse.Error)
-        // http (non-https) result URL is refused.
-        val r6 = OnlineProtocol.parseResponse(200, "{\"image_url\":\"http://x.example/a.jpg\"}")
-        assertTrue(r6 is OnlineProtocol.ParsedResponse.Error)
-    }
-
-    @Test fun onlineGuardWithoutProvider() {
-        assertNotNull(OnlineClient.guard(ProviderConfig()))
-        assertNotNull(OnlineClient.guard(ProviderConfig("http://tidak-aman.example/edit")))
-        assertNull(OnlineClient.guard(ProviderConfig("https://provider.example/edit")))
-        assertFalse(ProviderConfig().configured)
-        assertTrue(ProviderConfig("https://provider.example/edit").configured)
-    }
-
-    @Test fun secretEncryptionRoundTripAndTamper() {
-        val key = SecretCrypto.testKey()
-        val enc = SecretCrypto.encryptWithKey(key, "sk-rahasia-123")
-        assertFalse(enc.contains("sk-rahasia"))
-        assertEquals("sk-rahasia-123", SecretCrypto.decryptWithKey(key, enc))
-        // Tampered ciphertext must fail GCM authentication, not return garbage.
-        val tampered = enc.dropLast(4) + "AAAA"
-        assertNull(SecretCrypto.decryptWithKey(key, tampered))
-        assertNull(SecretCrypto.decryptWithKey(key, "bukan-format"))
-        // Different IV each time.
-        assertNotEquals(enc, SecretCrypto.encryptWithKey(key, "sk-rahasia-123"))
-    }
-
-    @Test fun presetPackParsing() {
-        val json = """{"version":3,"presets":[
-            {"name":"Senja","saturation":1.3,"contrast":1.08,"exposure":1.02},
-            {"name":"Bersih","saturation":0.9,"contrast":1.0,"exposure":1.1}]}"""
-        val pack = OnlineProtocol.parsePresetPack(json)
-        assertNotNull(pack)
-        assertEquals(3, pack?.version)
-        assertEquals(2, pack?.presets?.size)
-        assertEquals("Senja", pack?.presets?.first()?.name)
-        // Round-trip through storage JSON.
-        val again = pack?.let { OnlineProtocol.parsePresetPack(OnlineProtocol.presetPackToJson(it)) }
-        assertEquals(3, again?.version)
-        assertEquals(2, again?.presets?.size)
-        assertNull(OnlineProtocol.parsePresetPack("{\"halo\":1}"))
-        assertNull(OnlineProtocol.parsePresetPack("bukan json"))
-    }
-
     @Test fun benchmarkCoreMath() {
         val f = features()
         val subj = DetectedSubject(NormRect(0.4f, 0.35f, 0.6f, 0.65f), "person", 0.9f)
@@ -185,50 +109,7 @@ class V13Tests {
     }
 }
 
-class V13CloudflareTests {
-    @Test fun cloudflareQuotaMath() {
-        // 1024x1024 output, 1 input tile: 4*26.05 + 5.37 = 109.57 neurons.
-        assertEquals(109.57, com.df4tech.frameai.core.online.Cloudflare
-            .estimateNeurons(511, 511, 1024, 1024), 0.01)
-        assertEquals(91, (10000 / 109.57).toInt())
-        assertEquals(1, com.df4tech.frameai.core.online.Cloudflare.tiles(511, 511))
-        assertEquals(4, com.df4tech.frameai.core.online.Cloudflare.tiles(1024, 1024))
-        val q = com.df4tech.frameai.core.online.QuotaState("2026-12-22", 1000.0)
-        assertEquals(9000.0, q.remaining("2026-12-22"), 0.01)
-        assertEquals(10000.0, q.remaining("2026-12-23"), 0.01) // UTC reset
-        assertEquals(1200.0, q.record("2026-12-22", 200.0).neuronsUsed, 0.01)
-        assertEquals(q, com.df4tech.frameai.core.online.QuotaState.parse(q.serialize()))
-    }
-
-    @Test fun cloudflareSizesAndGuard() {
-        val cf = com.df4tech.frameai.core.online.Cloudflare
-        val (iw, ih) = cf.inputSize(3000, 4000)
-        assertTrue(iw < 512 && ih < 512)
-        val (ow, oh) = cf.outputSize(3000, 4000)
-        assertTrue(ow in 256..1920 && oh in 256..1920)
-        assertEquals(1024, maxOf(ow, oh))
-        assertTrue(cf.endpoint("abc12345", cf.EDIT_MODEL)
-            .endsWith("/accounts/abc12345/ai/run/@cf/black-forest-labs/flux-2-klein-4b"))
-        assertNotNull(cf.guard("", false))
-        assertNotNull(cf.guard("abc12345", false))
-        assertNull(cf.guard("abc12345", true))
-    }
-
-    @Test fun cloudflareResponseParsing() {
-        val cf = com.df4tech.frameai.core.online.Cloudflare
-        val b64 = "B".repeat(200)
-        val ok = cf.parseResponse(200, "{\"result\":{\"image\":\"$b64\"},\"success\":true}")
-        assertTrue(ok is com.df4tech.frameai.core.online.OnlineProtocol.ParsedResponse.Base64Image)
-        val quota = cf.parseResponse(429,
-            "{\"errors\":[{\"message\":\"You have used up your daily free allocation of 10,000 neurons.\"}]}")
-        assertTrue(quota is com.df4tech.frameai.core.online.OnlineProtocol.ParsedResponse.Error)
-        assertTrue((quota as com.df4tech.frameai.core.online.OnlineProtocol.ParsedResponse.Error)
-            .message.contains("Reset 00:00 UTC"))
-        val auth = cf.parseResponse(401, "{\"errors\":[{\"message\":\"Invalid API Token\"}]}")
-        assertTrue((auth as com.df4tech.frameai.core.online.OnlineProtocol.ParsedResponse.Error)
-            .message.contains("ditolak"))
-    }
-
+class ModelCatalogTests {
     @Test fun modelCatalogLicensesAndSizes() {
         val all = com.df4tech.frameai.data.ModelCatalog.all
         assertEquals(5, all.size)

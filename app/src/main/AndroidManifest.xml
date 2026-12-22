@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Online mode only: user-configured provider, upload only on explicit press. Offline mode never uses network. -->
+    <!-- Network is used ONLY to download AI models (pinned URL + SHA-256).
+         Photos are processed 100% on-device and never uploaded. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- MediaStore insert needs this on API 26-28; scoped storage covers 29+. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"

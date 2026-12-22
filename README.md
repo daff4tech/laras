@@ -1,22 +1,22 @@
 # FRAME AI
 
-![Version](https://img.shields.io/badge/version-1.3.4-C9A15A)
+![Version](https://img.shields.io/badge/version-1.4.0-C9A15A)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-14120F)
 ![Architecture](https://img.shields.io/badge/arch-arm64--v8a-14120F)
 
 Asisten foto AI untuk Android: jepret saja, AI yang memilih crop terbaik
-dan memperbagus gambarnya. Dua mode — **Offline** yang berjalan penuh di
-perangkat dan **Online** gratis lewat Cloudflare Workers AI. Tanpa biaya
-API, tanpa iklan, tanpa akun FRAME AI.
+dan memperbagus gambarnya. **100% offline di perangkat** — tanpa biaya
+API, tanpa iklan, tanpa akun, tanpa upload foto. Jaringan hanya dipakai
+untuk mengunduh model AI satu klik.
 
 Antarmuka elegan minimalis (arang hangat + satu aksen brass), satu
-dashboard pemrosesan bertab **Crop | Warna | AI | Online**, teks
-seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.3.4.html`](docs/assets/pratinjau-ui-v1.3.4.html).
+dashboard pemrosesan bertab **Crop | Warna | AI**, teks
+seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.4.0.html`](docs/assets/pratinjau-ui-v1.4.0.html).
 
 ## Fitur
 
-### Offline (tanpa jaringan)
+### Fitur
 - **Crop AI** — deteksi subjek on-device (ML Kit + OpenCV), 3 kandidat
   gaya (Seimbang / Sinematik / Minimalis) dengan skor komposisi,
   rasio 4:5 · 1:1 · 3:4 · 16:9 · 9:16, preset platform
@@ -30,43 +30,36 @@ seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.3.4.html`](docs/assets/p
   alamat unduhan, ukuran persis, dan SHA-256 tertanam. Tinggal klik
   **Unduh**, tidak perlu mengisi URL. Terverifikasi otomatis, tersimpan
   di aplikasi, bisa dihapus per model. Runtime ONNX terbundel;
-  Real-ESRGAN menjalankan upscale AI sungguhan di perangkat.
+  Kelima model menjalankan inferensi AI sungguhan di perangkat:
+  Real-ESRGAN upscale, LaMa hapus objek (coret manual), SCUNet denoise,
+  NAFNet deblur, DDColor colorize.
 - Hasil disimpan sebagai JPEG terpisah ke `Pictures/FRAME AI`;
   foto asli tidak pernah diubah.
-
-### Online (gratis, Cloudflare Workers AI)
-- Edit foto FLUX.2 klein 4B dan generate FLUX.1 schnell memakai
-  free tier 10.000 neurons/hari (hard-stop, tanpa tagihan).
-- Account ID + API token gratis milik pengguna, tersimpan terenkripsi
-  (AES-GCM AndroidKeyStore). Foto hanya terupload saat fitur online
-  ditekan. Perkiraan sisa kuota tampil di dashboard.
-- Panduan setup: [`docs/PANDUAN-ONLINE-GRATIS.md`](docs/PANDUAN-ONLINE-GRATIS.md).
 
 ## Model lokal
 
 | Model | Fitur | Ukuran | Lisensi | Status |
 |---|---|---:|---|---|
 | Real-ESRGAN general-x4v3 | Upscale AI | 4,9 MB | BSD-3-Clause | Berjalan (ONNX) |
-| LaMa | Hapus objek | 208,0 MB | Apache-2.0 | Unduh siap, inferensi menyusul |
-| DDColor-tiny | Colorize | 122,8 MB | Apache-2.0 | Unduh siap, inferensi menyusul |
-| SCUNet color real PSNR | Denoise AI | 73,3 MB | Apache-2.0 | Unduh siap, inferensi menyusul |
-| NAFNet (OpenCV Zoo) | Deblur AI | 91,7 MB | MIT | Unduh siap, inferensi menyusul |
+| LaMa | Hapus objek | 208,0 MB | Apache-2.0 | Berjalan (ONNX) |
+| DDColor-tiny | Colorize | 122,8 MB | Apache-2.0 | Berjalan (ONNX) |
+| SCUNet color real PSNR | Denoise AI | 73,3 MB | Apache-2.0 | Berjalan (ONNX) |
+| NAFNet (OpenCV Zoo) | Deblur AI | 91,7 MB | MIT | Berjalan (ONNX) |
 
 Total kelimanya 500,7 MB; unduh per fitur sesuai kebutuhan.
 Sumber dan checksum tiap model ada di
 `app/src/main/java/com/df4tech/frameai/data/ModelManager.kt` dan
-[`docs/MODEL-LICENSES.md`](docs/MODEL-LICENSES.md). Selama inferensi
-model belum masuk, fitur terkait memakai fallback OpenCV yang dilabeli
-jujur di UI — tidak ada hasil AI palsu.
+[`docs/MODEL-LICENSES.md`](docs/MODEL-LICENSES.md). Bila model belum terunduh atau inferensi gagal, fitur memakai fallback
+OpenCV yang dilabeli jujur di UI — tidak ada hasil AI palsu.
 
 ## Spesifikasi minimum
 
-| | Offline dasar | AI lokal | Online |
-|---|---|---|---|
-| Android | 8.0+ (API 26) | 10+ disarankan | 8.0+ |
-| RAM | 3 GB | 6 GB+ (8 GB ideal) | 3 GB |
-| Storage bebas | ±300 MB | 1–2 GB (model) | ±300 MB |
-| Arsitektur | arm64-v8a | arm64-v8a | arm64-v8a |
+| | Dasar | AI lokal |
+|---|---|---|
+| Android | 8.0+ (API 26) | 10+ disarankan |
+| RAM | 3 GB | 6 GB+ (8 GB ideal) |
+| Storage bebas | ±300 MB | 1–2 GB (model) |
+| Arsitektur | arm64-v8a | arm64-v8a |
 
 ## Install
 
@@ -89,25 +82,22 @@ build debug memakai debug keystore bawaan Android Studio/Gradle.
 
 ## Privasi
 
-- Mode Offline tidak menyentuh jaringan sama sekali.
-- Mode Online hanya mengupload foto saat pengguna menekan fitur online,
-  ke akun Cloudflare milik pengguna sendiri.
-- Token tersimpan terenkripsi di perangkat, tidak pernah masuk repo ini.
+- Pemrosesan foto 100% di perangkat; foto tidak pernah diupload.
+- Jaringan hanya untuk mengunduh model AI satu klik dari sumber resmi.
 - Tidak ada analytics, iklan, atau pelacakan.
 
 ## Status jujur
 
-- v1.3.4 lulus 43/43 unit test dan build terverifikasi, tetapi
+- v1.4.0 lulus 50/50 unit test dan build terverifikasi, tetapi
   **belum teruji di HP fisik** oleh pengembang; penilaian akhir di
-  perangkat pengguna. Lihat [`docs/TEST-REPORT-v1.3.4.md`](docs/TEST-REPORT-v1.3.4.md).
-- Inferensi LaMa/DDColor/SCUNet/NAFNet menyusul per fitur.
-- Cloudflare live menunggu token gratis pengguna.
+  perangkat pengguna. Lihat [`docs/TEST-REPORT-v1.4.0.md`](docs/TEST-REPORT-v1.4.0.md).
+- Kecepatan inferensi tiap model di perangkat pengguna belum terukur.
 
 ## Struktur project
 
 ```
 app/src/main/java/com/df4tech/frameai/
-  core/       kamera, visi, crop, enhance, online, advanced, storage
+  core/       kamera, visi, crop, enhance, advanced (ONNX), storage
   data/       pengaturan, katalog+unduhan model, crash reporter
   domain/     model domain
   feature/    camera, editor (dashboard), settings
@@ -118,7 +108,7 @@ docs/         panduan, arsitektur, lisensi model, test report, aset
 ## Kontribusi
 
 Issue dan pull request diterima. Sertakan versi aplikasi, perangkat,
-mode (Offline/Online), dan langkah reproduksi. Jalankan unit test
+fitur yang dipakai, dan langkah reproduksi. Jalankan unit test
 sebelum membuka PR.
 
 ## Kredit & lisensi

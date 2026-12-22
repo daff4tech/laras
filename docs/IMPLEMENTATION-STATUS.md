@@ -1,4 +1,16 @@
 # Implementation Status
+
+## v1.4.0 (code11) — 2026-12-22
+100% on-device: cloud mode deleted entirely (core/online, AppMode, tab
+Online, strip mode, provider/quota settings, SecretCrypto/Store) with
+one-time migration wiping legacy DataStore keys + AndroidKeyStore alias.
+All five catalog models now run on-device via bundled ONNX Runtime
+1.20.0 (OnnxModels/AiMath): Real-ESRGAN upscale, LaMa brush erase,
+SCUNet denoise, NAFNet deblur (measured fixed-512 graph), DDColor
+colorize; labeled OpenCV fallbacks. Graph contracts validated against
+the exact pinned files + synthetic desktop inference. Unit tests
+50/50, offline build OK, cert same as v1.3.4. Not device-tested.
+Detail: TEST-REPORT-v1.4.0.md.
 Implemented: CameraX preview/analysis/capture, ML Kit bundled detection + tracker, OpenCV features/horizon (+fallback), scoring, 3 candidates + real crop previews, guidance, sensors, Compose UI overlay, MediaStore capture, crash reporter.
 Deviations: single-module package-modular; manual DI instead of Hilt; arm64-v8a only; settings toggles in-session (DataStore dep present, persistence not wired); gallery = open last photo; no segmentation module; candidate previews from analysis frame bitmap.
 Not verified: physical device/emulator (none available), guidance sign on real hardware, ML Kit detection quality, thermal behavior.

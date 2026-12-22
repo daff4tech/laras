@@ -20,6 +20,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -50,14 +51,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.df4tech.frameai.core.advanced.AppMode
+import com.df4tech.frameai.core.advanced.AiMath
 import com.df4tech.frameai.core.advanced.EnhancePreset
 import com.df4tech.frameai.core.advanced.LearningLogic
 import com.df4tech.frameai.core.advanced.PlatformPreset
 import com.df4tech.frameai.core.advanced.PlatformSafeArea
-import com.df4tech.frameai.core.online.Cloudflare
-import com.df4tech.frameai.core.online.OnlineFeature
-import com.df4tech.frameai.core.online.QuotaState
 import com.df4tech.frameai.domain.AspectChoice
 import com.df4tech.frameai.domain.CandidateStyle
 import com.df4tech.frameai.feature.camera.CameraViewModel
@@ -67,24 +65,21 @@ import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.SectionLabel
 import com.df4tech.frameai.ui.TextAction
-import com.df4tech.frameai.ui.glassTextFieldColors
 import com.df4tech.frameai.ui.rememberReduceMotion
 
 /** Dashboard tabs: satu layar pemrosesan, dikelompokkan per niat. */
 private enum class DashTab(val label: String) {
-    CROP("Crop"), WARNA("Warna"), AI("AI"), ONLINE("Online"),
+    CROP("Crop"), WARNA("Warna"), AI("AI"),
 }
 
 /**
- * Editor dashboard utuh (v1.3.2): foto tetap di tengah (frame crop atau
- * hasil + hold-to-compare), semua fitur pemrosesan ada di panel bawah
- * bertingkat (ciut / setengah / penuh, seret handle-nya) dengan tab
- * Crop | Warna | AI | Online. Simpan/bagikan selalu terlihat di dasar
- * panel. Status yang belum siap (model belum terunduh, token kosong)
- * tampil di tempat dengan aksi langsung — tidak disembunyikan dan
- * tidak perlu jauh-jauh membuka pengaturan; pengaturan mendalam
- * (token, provider lanjutan, hapus model) tetap di dialog pengaturan.
- * Semua aksi memakai ViewModel/state yang sama seperti sebelumnya.
+ * Editor dashboard utuh: foto tetap di tengah (frame crop atau hasil +
+ * hold-to-compare), semua fitur pemrosesan ada di panel bawah bertingkat
+ * (ciut / setengah / penuh, seret handle-nya) dengan tab Crop | Warna |
+ * AI. Simpan/bagikan selalu terlihat di dasar panel. Status model yang
+ * belum terunduh tampil di tempat dengan aksi unduh langsung.
+ * v1.4.0: 100% di perangkat — tidak ada tab cloud, jaringan hanya
+ * untuk unduh model.
  */
 @Composable
 fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
@@ -92,7 +87,6 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
     var comparing by remember { mutableStateOf(false) }
     val reduceMotion = rememberReduceMotion()
     var showSettings by remember { mutableStateOf(false) }
-    var onlinePrompt by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(DashTab.CROP) }
     var panelLevel by remember { mutableIntStateOf(1) } // 0 ciut, 1 setengah, 2 penuh
     var showResult by remember { mutableStateOf(false) }
@@ -101,13 +95,8 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
     val models by vm.models.collectAsStateWithLifecycle()
     val modelDownload by vm.modelDownload.collectAsStateWithLifecycle()
     if (showSettings) {
-        SettingsDialog(settings, models, modelDownload,
+        SettingsDialog(models, modelDownload,
             onDismiss = { showSettings = false },
-            onMode = { vm.setMode(it) },
-            onSaveProvider = { cfg, key, pack -> vm.saveProvider(cfg, key, pack) },
-            onSaveCloudflare = { id, token -> vm.saveCloudflare(id, token) },
-            onSetAdvanced = { vm.setAdvancedProvider(it) },
-            onFetchPack = { vm.fetchPresetPack() },
             onResetLearning = { vm.resetLearning() },
             onDownloadModel = { m -> vm.downloadModel(m) },
             onDownloadAllModels = { vm.downloadAllModels() },
@@ -132,6 +121,9 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
             storageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else vm.saveResult()
     }
+    LaunchedEffect(e.eraseMode) {
+        if (e.eraseMode) { panelLevel = 0; showResult = true }
+    }
     fun selectTab(t: DashTab) {
         tab = t
         // Crop shows the frame; other tabs show the result live.
@@ -143,8 +135,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
         val maxH = maxHeight
         Column(Modifier.fillMaxSize()) {
             // Bar atas ramping satu lapis (pola Lightroom/VSCO):
-            // kembali kiri, merek tengah, pengaturan kanan. Mode tidak
-            // diduplikasi di sini — ia hidup di strip kamera + tab Online.
+            // kembali kiri, merek tengah, pengaturan kanan.
             Row(Modifier.fillMaxWidth()
                 .padding(horizontal = Glass.SpaceSm, vertical = Glass.SpaceLg),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -179,9 +170,11 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
             Box(Modifier.fillMaxWidth().weight(1f)
                 .onSizeChanged { imageBox = it },
                 contentAlignment = Alignment.Center) {
-                if (showResult) {
+                if (e.eraseMode) {
+                    EraseOverlay(vm, e)
+                } else if (showResult) {
                     val shown = if (comparing) e.originalCropBitmap
-                        else (e.onlineResult ?: e.previewBitmap)
+                        else (e.aiResult ?: e.previewBitmap)
                     Box(Modifier.fillMaxSize()
                         .background(Glass.Ink)
                         .pointerInput(Unit) {
@@ -297,8 +290,8 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                     }
                 }
                 // Frame/Hasil: teks polos di tepi bawah foto, bukan
-                // chip melayang di atas subjek.
-                Row(Modifier.align(Alignment.BottomStart)
+                // chip melayang di atas subjek. Sembunyi saat coret.
+                if (!e.eraseMode) Row(Modifier.align(Alignment.BottomStart)
                     .padding(horizontal = Glass.SpaceSm),
                     horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
                     TextAction("FRAME", selected = !showResult) { showResult = false }
@@ -316,8 +309,6 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                 if (reduceMotion) tween(0)
                 else spring(dampingRatio = 0.9f, stiffness = 380f), label = "panel")
             val missingModels = models.count { !it.installed }
-            val tokenMissing = Cloudflare.guard(settings.cfAccountId, settings.hasCfToken) != null &&
-                !(settings.advancedProviderEnabled && settings.provider.configured)
             Column(Modifier.fillMaxWidth().height(panelHeight)
                 .background(Glass.SurfaceDeep)
                 .padding(horizontal = Glass.EdgePadding)) {
@@ -352,8 +343,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                             TextAction(t.label.uppercase(), selected = tab == t) {
                                 selectTab(t)
                             }
-                            if ((t == DashTab.AI && missingModels > 0) ||
-                                (t == DashTab.ONLINE && tokenMissing))
+                            if (t == DashTab.AI && missingModels > 0)
                                 Box(Modifier.size(5.dp).clip(CircleShape)
                                     .background(Glass.Warning))
                         }
@@ -371,12 +361,9 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                                 .padding(vertical = 10.dp)) {
                                 when (current) {
                                     DashTab.CROP -> CropTab(vm, e, settings.learningCounts)
-                                    DashTab.WARNA -> WarnaTab(vm, e, settings.customPresets)
+                                    DashTab.WARNA -> WarnaTab(vm, e)
                                     DashTab.AI -> AiTab(vm, e, models, modelDownload,
-                                        armedDownload, { armedDownload = it }, reduceMotion)
-                                    DashTab.ONLINE -> OnlineTab(vm, e, settings,
-                                        onlinePrompt, { onlinePrompt = it },
-                                        { showSettings = true }, reduceMotion)
+                                        armedDownload, { armedDownload = it })
                                 }
                                 Spacer(Modifier.height(8.dp))
                             }
@@ -522,12 +509,11 @@ private fun CropTab(vm: CameraViewModel, e: EditorUiState,
 
 // ---------------- Tab Warna ----------------
 @Composable
-private fun WarnaTab(vm: CameraViewModel, e: EditorUiState,
-                     customPresets: List<com.df4tech.frameai.core.advanced.CustomPreset>) {
+private fun WarnaTab(vm: CameraViewModel, e: EditorUiState) {
     SectionLabel("PRESET")
     Spacer(Modifier.height(Glass.SpaceXs))
     EnhancePreset.entries.forEach { preset ->
-        val sel = e.customPresetName == null && e.preset == preset
+        val sel = e.preset == preset
         Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
             .clickable { vm.selectPreset(preset) }
             .padding(vertical = Glass.SpaceSm),
@@ -543,17 +529,6 @@ private fun WarnaTab(vm: CameraViewModel, e: EditorUiState,
         HairlineDivider()
     }
     Spacer(Modifier.height(Glass.SpaceSm))
-    if (customPresets.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            customPresets.forEach { custom ->
-                Chip(custom.name, selected = e.customPresetName == custom.name) {
-                    vm.selectCustomPreset(custom.name)
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
         SectionLabel("INTENSITAS")
@@ -566,179 +541,220 @@ private fun WarnaTab(vm: CameraViewModel, e: EditorUiState,
 
 }
 
-// ---------------- Tab AI (offline) ----------------
+// ---------------- Tab AI (di perangkat) ----------------
+
+/** Satu baris fitur AI: nama, model, dan fallback jujur bila ada. */
+private data class AiFeatureRow(
+    val kind: String, val label: String, val modelId: String,
+    val fallback: String?,
+)
+
+private val AI_FEATURES = listOf(
+    AiFeatureRow("upscale", "Upscale", "realesrgan-x4v3", "2x OpenCV"),
+    AiFeatureRow("erase", "Hapus objek", "lama", null),
+    AiFeatureRow("denoise", "Denoise", "scunet", "OpenCV"),
+    AiFeatureRow("deblur", "Deblur", "nafnet", "OpenCV"),
+    AiFeatureRow("colorize", "Colorize", "ddcolor-tiny", null),
+)
+
 @Composable
 private fun AiTab(vm: CameraViewModel, e: EditorUiState,
                   models: List<com.df4tech.frameai.data.ModelStatus>,
                   modelDownload: String?,
-                  armedDownload: String?, onArm: (String?) -> Unit,
-                  reduceMotion: Boolean) {
-    fun installed(id: String) = models.firstOrNull { it.model.id == id }?.installed == true
+                  armedDownload: String?, onArm: (String?) -> Unit) {
     SectionLabel("DI PERANGKAT")
     Spacer(Modifier.height(6.dp))
-    // Aksi yang bisa dijalankan sekarang, dengan status jujur di tempat.
-    val actions = listOf(
-        Triple("upscale", "Upscale",
-            if (installed("realesrgan-x4v3")) "AI" else "2x"),
-        Triple("inpaint", "Hapus pengganggu", "OpenCV"),
-        Triple("denoise", "Denoise", "OpenCV"),
-    )
-    actions.forEach { (kind, label, status) ->
-        val busy = e.onlineBusy == kind
-        Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
-            .clickable(enabled = e.onlineBusy == null) { vm.runOfflineFeature(kind) }
-            .padding(vertical = Glass.SpaceSm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(if (busy) "Memproses…" else label, color = Glass.TextPrimary,
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f))
-            Text(status, color = Glass.TextMuted, fontSize = 11.sp, letterSpacing = 1.sp)
-            Text("›", color = Glass.TextMuted, fontSize = 18.sp)
-        }
-        HairlineDivider()
-    }
-    if (e.onlineResult != null) {
-        Chip("Buang hasil") { vm.clearOnlineResult() }
-        Spacer(Modifier.height(8.dp))
-    }
-    Spacer(Modifier.height(4.dp))
-    SectionLabel("MODEL")
-    Spacer(Modifier.height(6.dp))
-    models.forEach { status ->
-        val m = status.model
-        val downloading = modelDownload?.startsWith(m.id + "|") == true
-        val progress = modelDownload?.substringAfter("|")?.toFloatOrNull() ?: 0f
-        Column(Modifier.fillMaxWidth().padding(vertical = Glass.SpaceXs)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    AI_FEATURES.forEach { feature ->
+        val status = models.firstOrNull { it.model.id == feature.modelId }
+        val installed = status?.installed == true
+        val model = status?.model
+        val downloading = modelDownload?.startsWith(feature.modelId + "|") == true
+        val dlProgress = modelDownload?.substringAfter("|")?.toFloatOrNull() ?: 0f
+        val busy = e.aiBusy == feature.kind
+        val canRun = e.aiBusy == null && (installed || feature.fallback != null)
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
+                .clickable(enabled = canRun) {
+                    if (feature.kind == "erase") vm.setEraseMode(true)
+                    else vm.runAiFeature(feature.kind)
+                }
+                .padding(vertical = Glass.SpaceSm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text(m.label, color = Glass.TextPrimary,
-                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (busy) "Memproses…" else feature.label,
+                        color = Glass.TextPrimary, fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold)
                     Text(when {
-                        downloading -> "${(progress * 100).toInt()}%"
-                        status.installed -> "Terpasang"
-                        m.id == "nafnet" || m.id == "ddcolor-tiny" ->
-                            "${m.sizeLabel()} • menyusul"
-                        else -> m.sizeLabel()
-                    }, color = if (status.installed) Glass.Ready else Glass.TextMuted,
+                        busy -> "${((e.aiProgress ?: 0f) * 100).toInt()}%"
+                        downloading -> "Mengunduh ${(dlProgress * 100).toInt()}%"
+                        installed -> "${model?.label} • Terpasang"
+                        model != null && feature.fallback != null ->
+                            "${model.label} ${model.sizeLabel()} • sekarang ${feature.fallback}"
+                        model != null -> "${model.label} ${model.sizeLabel()}"
+                        else -> ""
+                    }, color = if (installed && !busy) Glass.Ready else Glass.TextMuted,
                         fontSize = 11.sp)
                 }
                 when {
+                    busy -> TextButton(onClick = { vm.cancelAi() },
+                        modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Batal", color = Glass.Danger, fontWeight = FontWeight.Bold)
+                    }
                     downloading -> TextButton(onClick = { vm.cancelModelDownload() },
                         modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Batal", color = Glass.Danger, fontWeight = FontWeight.Bold)
                     }
-                    status.installed -> Text("Siap", color = Glass.Ready,
-                        fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    armedDownload == m.id -> TextButton(onClick = {
-                        onArm(null); vm.downloadModel(m)
-                    }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Unduh ${m.sizeLabel()}?", color = Glass.Warning,
-                            fontWeight = FontWeight.Bold)
-                    }
-                    else -> TextButton(onClick = { onArm(m.id) },
+                    installed -> Text(if (feature.kind == "erase") "Coret ›" else "›",
+                        color = Glass.TextMuted, fontSize = 14.sp)
+                    model != null && armedDownload == model.id ->
+                        TextButton(onClick = {
+                            onArm(null); vm.downloadModel(model)
+                        }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Unduh ${model.sizeLabel()}?", color = Glass.Warning,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    model != null -> TextButton(onClick = { onArm(model.id) },
                         modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Unduh", color = Glass.AccentSoft,
                             fontWeight = FontWeight.Bold)
                     }
                 }
             }
-            if (downloading) {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(progress = { progress },
+            if (busy || downloading) {
+                LinearProgressIndicator(
+                    progress = { if (busy) (e.aiProgress ?: 0f) else dlProgress },
                     modifier = Modifier.fillMaxWidth().height(3.dp),
                     color = Glass.Accent, trackColor = Glass.SurfaceRaised)
+                Spacer(Modifier.height(6.dp))
             }
         }
         HairlineDivider()
     }
-    val missing = models.filter { !it.installed }
-    if (missing.isNotEmpty()) {
-        val totalMb = missing.sumOf { it.model.sizeBytes } / 1_000_000
-        Chip(if (armedDownload == "all") "Unduh $totalMb MB?" else "Unduh semua • $totalMb MB") {
-            if (armedDownload == "all") { onArm(null); vm.downloadAllModels() }
-            else onArm("all")
+    // Pengganggu tepi otomatis: jalur OpenCV lama, label jujur.
+    Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
+        .clickable(enabled = e.aiBusy == null) { vm.runAiFeature("inpaint") }
+        .padding(vertical = Glass.SpaceSm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(if (e.aiBusy == "inpaint") "Memproses…" else "Pengganggu tepi",
+                color = Glass.TextPrimary, fontSize = 15.sp)
+            Text("Otomatis • OpenCV", color = Glass.TextMuted, fontSize = 11.sp)
+        }
+        Text("›", color = Glass.TextMuted, fontSize = 18.sp)
+    }
+    HairlineDivider()
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (e.aiResult != null) Chip("Buang hasil") { vm.clearAiResult() }
+        val missing = models.filter { !it.installed }
+        if (missing.isNotEmpty()) {
+            val totalMb = missing.sumOf { it.model.sizeBytes } / 1_000_000
+            Chip(if (armedDownload == "all") "Unduh $totalMb MB?"
+                else "Unduh semua • $totalMb MB") {
+                if (armedDownload == "all") { onArm(null); vm.downloadAllModels() }
+                else onArm("all")
+            }
         }
     }
 }
 
-// ---------------- Tab Online ----------------
+// ---------------- Mode coret (LaMa) ----------------
+
+/**
+ * Overlay coret di atas foto hasil crop. Koordinat sentuh dipetakan ke
+ * ruang foto ternormalisasi lewat geometri letterbox yang sama dengan
+ * ContentScale.Fit (AiMath.letterboxFit), jadi coretan menempel persis
+ * di piksel yang disentuh walau ada bar hitam di tepi.
+ */
 @Composable
-private fun OnlineTab(vm: CameraViewModel, e: EditorUiState,
-                      settings: com.df4tech.frameai.data.AppSettingsState,
-                      prompt: String, onPrompt: (String) -> Unit,
-                      onOpenSettings: () -> Unit, reduceMotion: Boolean) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Chip("Offline", selected = settings.mode == AppMode.OFFLINE) {
-            vm.setMode(AppMode.OFFLINE)
+private fun EraseOverlay(vm: CameraViewModel, e: EditorUiState) {
+    val bmp = e.previewBitmap ?: e.sourceBitmap
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    var current by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
+    Box(Modifier.fillMaxSize().background(Glass.Ink)
+        .onSizeChanged { box = it }, contentAlignment = Alignment.Center) {
+        if (bmp == null) {
+            CircularProgressIndicator(color = Glass.Accent)
+            return@Box
         }
-        Chip("Online", selected = settings.mode == AppMode.ONLINE) {
-            vm.setMode(AppMode.ONLINE)
+        val fit = AiMath.letterboxFit(
+            box.width.toFloat(), box.height.toFloat(), bmp.width, bmp.height)
+        Image(bmp.asImageBitmap(), contentDescription = "Coret objek yang dihapus",
+            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        Canvas(Modifier.fillMaxSize()) {
+            val brushColor = Glass.Accent.copy(alpha = 0.55f)
+            fun drawStroke(points: List<Pair<Float, Float>>, radius: Float) {
+                if (points.isEmpty() || fit.dispW <= 0f) return
+                val rPx = radius * fit.dispW
+                var prev: Offset? = null
+                for ((nx, ny) in points) {
+                    val o = Offset(fit.offX + nx * fit.dispW, fit.offY + ny * fit.dispH)
+                    drawCircle(brushColor, rPx, o)
+                    prev?.let { drawLine(brushColor, it, o, rPx * 2f, StrokeCap.Round) }
+                    prev = o
+                }
+            }
+            e.eraseStrokes.forEach { drawStroke(it.points, it.radius) }
+            drawStroke(current, e.brushRadius)
         }
-    }
-    Spacer(Modifier.height(8.dp))
-    if (settings.mode != AppMode.ONLINE) {
-        Chip("Aktifkan Online") { vm.setMode(AppMode.ONLINE) }
-        return
-    }
-    val remaining = settings.quota.remaining(QuotaState.todayUtc())
-    val used = Cloudflare.FREE_NEURONS_PER_DAY - remaining
-    Column(Modifier.fillMaxWidth().padding(vertical = Glass.SpaceXs)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("KUOTA", color = Glass.TextMuted, fontSize = 11.sp, letterSpacing = 2.sp)
-            Text("${(remaining / Cloudflare.FREE_NEURONS_PER_DAY * 100).toInt()}%",
-                color = Glass.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Box(Modifier.fillMaxSize().pointerInput(fit.dispW, fit.dispH, e.brushRadius) {
+            detectDragGestures(
+                onDragStart = { offset ->
+                    current = listOf(AiMath.screenToNorm(offset.x, offset.y, fit))
+                },
+                onDrag = { change, _ ->
+                    change.consume()
+                    current = current + AiMath.screenToNorm(
+                        change.position.x, change.position.y, fit)
+                },
+                onDragEnd = {
+                    if (current.isNotEmpty())
+                        vm.addEraseStroke(AiMath.Stroke(current, e.brushRadius))
+                    current = emptyList()
+                },
+                onDragCancel = { current = emptyList() },
+            )
+        })
+        // Kontrol coret di tepi bawah foto: ukuran kuas + aksi.
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .background(Glass.Ink.copy(alpha = 0.72f))
+            .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceXs)) {
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceXs)) {
+                    TextAction("Kecil", selected = e.brushRadius < 0.035f) {
+                        vm.setBrushRadius(0.025f)
+                    }
+                    TextAction("Sedang", selected = e.brushRadius in 0.035f..0.06f) {
+                        vm.setBrushRadius(0.045f)
+                    }
+                    TextAction("Besar", selected = e.brushRadius > 0.06f) {
+                        vm.setBrushRadius(0.08f)
+                    }
+                }
+                TextAction("Bersihkan") { vm.clearEraseStrokes() }
+            }
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                TextAction("Batal") { vm.setEraseMode(false) }
+                if (e.aiBusy == "erase") {
+                    Text("Memproses ${((e.aiProgress ?: 0f) * 100).toInt()}%",
+                        color = Glass.TextSecondary, fontSize = 13.sp)
+                    TextAction("Batalkan") { vm.cancelAi() }
+                } else {
+                    TextAction("Terapkan", selected = e.eraseStrokes.isNotEmpty(),
+                        enabled = e.eraseStrokes.isNotEmpty()) { vm.applyErase() }
+                }
+            }
         }
-        Spacer(Modifier.height(6.dp))
-        LinearProgressIndicator(
-            progress = { (used / Cloudflare.FREE_NEURONS_PER_DAY).toFloat().coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth().height(3.dp),
-            color = if (remaining < 1000) Glass.Warning else Glass.Accent,
-            trackColor = Glass.SurfaceRaised)
-        Text("±${(remaining / 110).toInt()} edit • reset 00:00 UTC",
-            color = Glass.TextMuted, fontSize = 11.sp,
-            modifier = Modifier.padding(top = 6.dp))
-    }
-    Spacer(Modifier.height(8.dp))
-    if (Cloudflare.guard(settings.cfAccountId, settings.hasCfToken) != null &&
-        !(settings.advancedProviderEnabled && settings.provider.configured)) {
-        Text("Token belum diisi.", color = Glass.Warning, fontSize = 12.sp)
-        Spacer(Modifier.height(6.dp))
-        Chip("Pengaturan") { onOpenSettings() }
-        return
-    }
-    OutlinedTextField(prompt, onPrompt,
-        label = { Text("Instruksi") },
-        singleLine = true, modifier = Modifier.fillMaxWidth(),
-        colors = glassTextFieldColors())
-    Spacer(Modifier.height(8.dp))
-    OnlineFeature.entries.forEach { feature ->
-        val busy = e.onlineBusy == feature.label
-        Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
-            .clickable(enabled = e.onlineBusy == null) {
-                vm.runOnlineFeature(feature, prompt)
-            }.padding(vertical = Glass.SpaceSm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            val pulse = if (busy && !reduceMotion) {
-                val tr = rememberInfiniteTransition(label = "busy")
-                tr.animateFloat(0.45f, 1f, infiniteRepeatable(
-                    tween(650), RepeatMode.Reverse), label = "pulse").value
-            } else 1f
-            Text(if (busy) "Memproses…" else feature.label,
-                modifier = Modifier.alpha(pulse),
-                color = Glass.TextPrimary, fontSize = 15.sp,
-                fontWeight = FontWeight.Normal)
-            Text("›", color = Glass.TextMuted, fontSize = 18.sp)
-        }
-        HairlineDivider()
-    }
-    Spacer(Modifier.height(Glass.SpaceSm))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Chip("Generate") { vm.runGenerate(prompt) }
-        if (e.onlineResult != null)
-            Chip("Buang hasil") { vm.clearOnlineResult() }
+        Text("CORET OBJEK", color = Glass.AccentSoft,
+            fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 2.sp,
+            modifier = Modifier.align(Alignment.TopCenter)
+                .padding(top = Glass.SpaceMd))
     }
 }
 

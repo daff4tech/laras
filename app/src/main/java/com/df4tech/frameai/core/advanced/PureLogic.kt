@@ -8,9 +8,7 @@ import com.df4tech.frameai.domain.SceneFeatures
 import kotlin.math.abs
 import kotlin.math.exp
 
-/** v1.3.0 pure logic (JVM-testable, no Android types). */
-
-enum class AppMode(val label: String) { OFFLINE("Offline"), ONLINE("Online") }
+/** Pure logic (JVM-testable, no Android types). 100% on-device since v1.4.0. */
 
 enum class EnhancePreset(val label: String) {
     NATURAL("Natural"), CINEMATIC("Cinematic"), VIVID("Vivid"), MONO("Mono")
@@ -61,19 +59,6 @@ object PresetPlanner {
                 vignetteAmount = 0.22f * t,
                 summary = "Mono: hitam-putih kontras lokal. " + base.summary)
         }
-    }
-}
-
-/** A user-downloaded preset from a preset pack (see OnlineClient docs). */
-data class CustomPreset(val name: String, val saturation: Float, val contrast: Float, val exposure: Float) {
-    fun applyTo(base: EnhanceParams, intensity: Float): EnhanceParams {
-        val t = intensity.coerceIn(0f, 1f)
-        fun mix(n: Float, full: Float) = n + (full - n) * t
-        return base.copy(
-            saturationGain = mix(1f, (base.saturationGain * saturation).coerceIn(0f, 2f)),
-            contrastGain = mix(1f, (base.contrastGain * contrast).coerceIn(0.5f, 1.6f)),
-            exposureGain = mix(1f, (base.exposureGain * exposure).coerceIn(0.4f, 2f)),
-            summary = "Preset unduhan \"$name\". " + base.summary)
     }
 }
 

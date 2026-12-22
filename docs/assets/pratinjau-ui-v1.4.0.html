@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRAME AI v1.4.0 — Pratinjau UI</title>
+<style>
+  :root{
+    --ink:#0B0A08; --deep:#14120F; --raised:#1F1C16; --dialog:#161310;
+    --accent:#C9A15A; --accent-soft:#D8B878; --on-accent:#171106;
+    --ready:#8FB573; --warning:#D9A441; --danger:#D97762;
+    --text:#F5F0E6; --text2:#DCD4C4; --muted:#B0A692;
+    --hairline:rgba(245,240,230,.14);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#080706;color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:28px 16px 48px}
+  h1{font-size:20px;letter-spacing:3px;font-weight:600;text-align:center}
+  .sub{text-align:center;color:var(--muted);font-size:13px;margin:8px auto 28px;max-width:640px;line-height:1.55}
+  .row{display:flex;flex-wrap:wrap;gap:28px;justify-content:center;align-items:flex-start}
+  .phone{width:320px;background:var(--ink);border:1px solid var(--hairline);border-radius:28px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+  .cap{text-align:center;color:var(--muted);font-size:12px;letter-spacing:1.5px;margin-top:10px;text-transform:uppercase}
+  .scene{height:430px;position:relative;background:
+    radial-gradient(120% 70% at 70% 8%, #e8c98f 0%, transparent 55%),
+    linear-gradient(180deg,#7d8ea3 0%,#a8b2b4 42%,#5d6650 72%,#39402f 100%)}
+  .scene::after{content:"";position:absolute;left:50%;bottom:16%;width:74px;height:150px;transform:translateX(-50%);
+    background:linear-gradient(180deg,#2e2a24,#171410);border-radius:38px 38px 14px 14px;opacity:.92}
+  .scrim-t{position:absolute;top:0;left:0;right:0;height:90px;background:linear-gradient(180deg,rgba(11,10,8,.55),transparent)}
+  .scrim-b{position:absolute;bottom:0;left:0;right:0;height:170px;background:linear-gradient(180deg,transparent,rgba(11,10,8,.72))}
+  .topbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:16px 20px}
+  .brand{font-size:12px;letter-spacing:3px;font-weight:600}
+  .acts{display:flex;gap:4px}
+  .act{font-size:13px;padding:10px 8px;color:var(--text);position:relative}
+  .act.sel{color:var(--accent-soft);font-weight:600}
+  .act.sel::after{content:"";position:absolute;left:50%;bottom:4px;width:18px;height:2px;transform:translateX(-50%);background:var(--accent);border-radius:2px}
+  .reticle{position:absolute;left:50%;top:52%;width:32px;height:32px;transform:translate(-50%,-50%);border:2px solid var(--accent);border-radius:50%}
+  .reticle::after{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;transform:translate(-50%,-50%);background:var(--accent);border-radius:50%}
+  .thumb{position:absolute;bottom:0;left:0;right:0;padding:0 20px 20px;text-align:center}
+  .status{color:var(--text2);font-size:11px;letter-spacing:1.5px;margin-bottom:14px}
+  .shutter-row{display:flex;justify-content:space-between;align-items:center}
+  .galeri{width:52px;height:52px;border-radius:10px;background:rgba(31,28,22,.65);border:1px solid var(--hairline);
+    display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600}
+  .shutter{width:76px;height:76px;border-radius:50%;border:3px solid var(--text);padding:7px}
+  .shutter i{display:block;width:100%;height:100%;border-radius:50%;background:var(--accent)}
+  .atur{width:52px;text-align:center;font-size:13px}
+  /* panel dashboard */
+  .panel{background:var(--deep);padding:0 20px 16px}
+  .handle{width:40px;height:4px;border-radius:4px;background:rgba(176,166,146,.55);margin:12px auto 6px}
+  .tabs{display:flex;justify-content:space-between;border-bottom:1px solid var(--hairline)}
+  .tab{font-size:13px;letter-spacing:.5px;padding:12px 10px;color:var(--text);position:relative}
+  .tab.sel{color:var(--accent-soft);font-weight:600}
+  .tab.sel::after{content:"";position:absolute;left:50%;bottom:5px;width:18px;height:2px;transform:translateX(-50%);background:var(--accent);border-radius:2px}
+  .dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--warning);vertical-align:super;margin-left:3px}
+  .sect{color:var(--muted);font-size:11px;font-weight:600;letter-spacing:2px;margin:14px 0 4px}
+  .frow{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 0;border-bottom:1px solid var(--hairline)}
+  .frow .grow{flex:1}
+  .fname{font-size:15px;font-weight:600}
+  .fsub{font-size:11px;color:var(--muted);margin-top:2px}
+  .fsub.ready{color:var(--ready)}
+  .fright{font-size:14px;color:var(--muted)}
+  .fright.unduh{color:var(--accent-soft);font-weight:700;font-size:13px}
+  .bar{height:3px;background:var(--raised);border-radius:2px;margin:2px 0 8px;overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--accent)}
+  .chips{display:flex;gap:8px;margin-top:12px}
+  .chip{font-size:13px;padding:10px 4px;color:var(--text)}
+  .save{margin-top:14px;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:16px;
+    text-align:center;padding:15px;border-radius:14px}
+  .msg{color:var(--warning);font-size:12px;margin-top:10px}
+  .photo{height:300px;position:relative;background:
+    radial-gradient(120% 70% at 70% 8%, #e8c98f 0%, transparent 55%),
+    linear-gradient(180deg,#7d8ea3 0%,#a8b2b4 42%,#5d6650 72%,#39402f 100%)}
+  .frame-tag{position:absolute;left:14px;bottom:8px;display:flex;gap:14px;font-size:12px;letter-spacing:1px}
+  .frame-tag .sel{color:var(--accent-soft);font-weight:600}
+  .brush{position:absolute;inset:0;width:100%;height:100%}
+  .erase-bar{position:absolute;left:0;right:0;bottom:0;background:rgba(11,10,8,.72);padding:4px 20px 10px}
+  .erase-row{display:flex;justify-content:space-between;align-items:center}
+  .erase-title{position:absolute;top:14px;left:0;right:0;text-align:center;color:var(--accent-soft);
+    font-size:11px;font-weight:600;letter-spacing:2px}
+  .note{max-width:760px;margin:34px auto 0;color:var(--text2);font-size:13.5px;line-height:1.65}
+  .note b{color:var(--accent-soft)}
+  .note li{margin:4px 0 4px 18px}
+</style>
+</head>
+<body>
+<h1>FRAME AI</h1>
+<p class="sub">Pratinjau UI v1.4.0 (code11) — 100% di perangkat. Strip mode OFFLINE/ONLINE dan tab Online dihapus;
+dashboard tiga tab Crop | Warna | AI; lima fitur AI berjalan lokal dengan model unduhan satu ketuk.</p>
+
+<div class="row">
+  <!-- Viewfinder -->
+  <div>
+    <div class="phone">
+      <div class="scene">
+        <div class="scrim-t"></div><div class="scrim-b"></div>
+        <div class="topbar">
+          <span class="brand">FRAME AI</span>
+          <span class="acts"><span class="act">Grid</span><span class="act">Flash</span><span class="act">Putar</span></span>
+        </div>
+        <div class="reticle"></div>
+        <div class="thumb">
+          <div class="status">Subjek terdeteksi</div>
+          <div class="shutter-row">
+            <div class="galeri">Galeri</div>
+            <div class="shutter"><i></i></div>
+            <div class="atur">Atur</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">Viewfinder — tanpa strip mode</div>
+  </div>
+
+  <!-- Dashboard tab AI -->
+  <div>
+    <div class="phone">
+      <div class="photo">
+        <div class="frame-tag"><span>FRAME</span><span class="sel">HASIL</span></div>
+      </div>
+      <div class="panel">
+        <div class="handle"></div>
+        <div class="tabs">
+          <span class="tab">CROP</span><span class="tab">WARNA</span><span class="tab sel">AI<span class="dot"></span></span>
+        </div>
+        <div class="sect">DI PERANGKAT</div>
+        <div class="frow"><div class="grow"><div class="fname">Upscale</div>
+          <div class="fsub ready">Real-ESRGAN general-x4v3 • Terpasang</div></div>
+          <span class="fright">›</span></div>
+        <div class="frow"><div class="grow"><div class="fname">Hapus objek</div>
+          <div class="fsub">LaMa 208,0 MB</div></div>
+          <span class="fright unduh">Unduh</span></div>
+        <div class="frow"><div class="grow"><div class="fname">Memproses…</div>
+          <div class="fsub">42%</div></div>
+          <span class="fright" style="color:var(--danger);font-weight:700">Batal</span></div>
+        <div class="bar"><i style="width:42%"></i></div>
+        <div class="frow"><div class="grow"><div class="fname">Deblur</div>
+          <div class="fsub">NAFNet 91,7 MB • sekarang OpenCV</div></div>
+          <span class="fright unduh">Unduh</span></div>
+        <div class="frow"><div class="grow"><div class="fname">Colorize</div>
+          <div class="fsub ready">DDColor-tiny • Terpasang</div></div>
+          <span class="fright">›</span></div>
+        <div class="frow"><div class="grow"><div class="fname" style="font-weight:400">Pengganggu tepi</div>
+          <div class="fsub">Otomatis • OpenCV</div></div>
+          <span class="fright">›</span></div>
+        <div class="chips"><span class="chip">Buang hasil</span><span class="chip">Unduh semua • 300 MB</span></div>
+        <div class="msg">Denoise AI selesai (SCUNet)</div>
+        <div class="save">Simpan</div>
+      </div>
+    </div>
+    <div class="cap">Dashboard — tab AI, 5 fitur</div>
+  </div>
+
+  <!-- Mode coret -->
+  <div>
+    <div class="phone">
+      <div class="photo" style="height:520px">
+        <div class="erase-title">CORET OBJEK</div>
+        <svg class="brush" viewBox="0 0 320 520" preserveAspectRatio="none">
+          <path d="M120 330 C150 300 185 315 205 350 C220 378 200 405 168 408 C140 410 118 385 120 330 Z"
+            fill="rgba(201,161,90,.45)" stroke="rgba(201,161,90,.75)" stroke-width="26"
+            stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="erase-bar">
+          <div class="erase-row">
+            <span class="acts"><span class="act">Kecil</span><span class="act sel">Sedang</span><span class="act">Besar</span></span>
+            <span class="act">Bersihkan</span>
+          </div>
+          <div class="erase-row">
+            <span class="act">Batal</span>
+            <span class="act sel">Terapkan</span>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="handle"></div>
+        <div class="msg" style="color:var(--text2)">Coret objek yang mau dihapus</div>
+        <div class="save">Simpan</div>
+      </div>
+    </div>
+    <div class="cap">Mode coret — Hapus objek (LaMa)</div>
+  </div>
+</div>
+
+<div class="note">
+  <p><b>Yang berubah di v1.4.0</b></p>
+  <ul>
+    <li>Viewfinder bersih tanpa strip OFFLINE/ONLINE — zona jempol hanya status, Galeri/Edit, jepret, Atur.</li>
+    <li>Dashboard tiga tab: Crop | Warna | AI. Tab Online, kuota, token, dan preset unduhan dihapus.</li>
+    <li>Tab AI: Upscale (Real-ESRGAN), Hapus objek (LaMa, coret manual), Denoise (SCUNet),
+        Deblur (NAFNet), Colorize (DDColor) — tiap baris menampilkan status model dan aksi
+        Unduh/Jalankan/Coret; fallback OpenCV disebut apa adanya.</li>
+    <li>Pengaturan hanya berisi model + reset gaya, dengan info: jaringan hanya untuk unduh
+        model, foto diproses 100% di perangkat.</li>
+  </ul>
+</div>
+</body>
+</html>

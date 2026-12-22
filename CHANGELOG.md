@@ -1,5 +1,63 @@
 # Changelog
 
+# FRAME AI v1.4.0 (code11) — 100% di perangkat
+
+## Dihapus total: mode cloud
+- Folder `core/online/` (Cloudflare, OnlineAdapter, OnlineClient) dihapus.
+- `AppMode`, `CustomPreset` + preset unduhan, tab Online, strip
+  OFFLINE/ONLINE di viewfinder, pengaturan Cloudflare/provider/kuota,
+  dan `SecretCrypto`/`SecretStore` dihapus.
+- Dashboard sekarang tiga tab: **Crop | Warna | AI**.
+- Pengaturan hanya berisi model + reset gaya, dengan info:
+  "Jaringan hanya untuk unduh model. Foto diproses 100% di perangkat."
+- Izin INTERNET dipertahankan hanya untuk unduh model (komentar jujur
+  di AndroidManifest).
+- **Migrasi sekali jalan** saat pertama dibuka: kunci lama
+  (`mode`, `endpoint`, `model`, `preset_id`, `api_key_enc`, `pack_url`,
+  `pack_json`, `pack_version`, `cf_account_id`, `cf_token_enc`,
+  `cf_quota`, `advanced_provider`) dihapus dari DataStore dan alias
+  AndroidKeyStore `frameai_api_key` dihapus. Pembelajaran gaya tetap.
+
+## Baru: inferensi offline semua model (ONNX Runtime 1.20.0 terbundel)
+Engine generik `core/advanced/OnnxModels.kt` + matematika murni
+`core/advanced/AiMath.kt`: nama/shape/tipe input-output dibaca dari
+session saat runtime, output dibaca via FloatBuffer/ShortBuffer,
+tiling overlap-blend, progress + batal antar tile, 4 thread,
+cap sisi panjang 2048 (upscale tetap 4096), semua kegagalan kembali
+sebagai pesan jujur + fallback berlabel.
+
+Tab AI lima fitur, tiap baris: nama, status model
+(Terpasang/ukuran/Unduh), aksi jalan. Label "menyusul" dihapus.
+- **Upscale** — Real-ESRGAN (seperti sebelumnya), fallback 2x OpenCV.
+- **Hapus objek** — LaMa dengan mode coret manual di atas foto
+  (kuas Kecil/Sedang/Besar, Bersihkan, Batal, Terapkan). Coretan
+  dipetakan lewat geometri letterbox persis; inferensi pada crop
+  persegi konteks 512, hasil dikomposit hanya di area mask
+  ber-feather. Tanpa model: tawaran unduh di tempat.
+- **Denoise** — SCUNet (tile 512, pad kelipatan 64), fallback OpenCV.
+- **Deblur** — NAFNet tile tepat 512 (graph terukur hanya jalan di
+  512×512), fallback "Deblur OpenCV" (unsharp).
+- **Colorize** — DDColor-tiny: abu-abu 512 masuk, Lab a/b keluar,
+  L dari foto asli. Tanpa model tidak ada fallback palsu.
+- **Pengganggu tepi** otomatis (OpenCV Telea) tetap ada, label jujur.
+
+Hasil AI masuk jalur yang sama: preview hasil, tekan-tahan banding
+sebelum/sesudah, simpan/bagikan. Pesan hasil menyebut model atau
+fallback yang dipakai. Busy state + tombol Batal saat inferensi jalan.
+
+## Verifikasi
+- Unit test 50/50 lulus (15 baru di V140Tests: pad/refleksi, tile plan,
+  konversi Lab, feather+komposit mask, bbox+konteks persegi,
+  rasterisasi coretan, pemetaan letterbox, fp16, deteksi rentang).
+- Graph keempat model baru divalidasi terhadap file terpin persis
+  (SHA-256 cocok) + inferensi sintetis di ONNX Runtime desktop.
+  Detail + level bukti per model: TEST-REPORT-v1.4.0.md.
+- Build offline sukses; APK 67.439.587 byte, sertifikat sama dengan
+  v1.3.4 (install menimpa), ikon/launcher terverifikasi badging,
+  0 force-unwrap.
+- **Belum teruji di HP fisik** — skrip uji per fitur ada di
+  TEST-REPORT-v1.4.0.md.
+
 Semua perubahan penting FRAME AI, terbaru di atas.
 
 ## FRAME AI v1.3.4 (code10) — 2026-12-22

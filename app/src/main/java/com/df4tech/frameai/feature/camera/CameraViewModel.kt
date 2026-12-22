@@ -17,12 +17,7 @@ import com.df4tech.frameai.core.vision.ObjectDetectionEngine
 import com.df4tech.frameai.core.vision.OpenCvInit
 import com.df4tech.frameai.core.vision.SubjectTracker
 import com.df4tech.frameai.core.advanced.*
-import com.df4tech.frameai.core.online.OnlineClient
-import com.df4tech.frameai.core.online.OnlineFeature
-import com.df4tech.frameai.core.online.ProviderConfig
 import com.df4tech.frameai.data.AppSettings
-import com.df4tech.frameai.core.online.Cloudflare
-import com.df4tech.frameai.core.online.QuotaState
 import com.df4tech.frameai.data.AiModel
 import com.df4tech.frameai.data.AppSettingsState
 import com.df4tech.frameai.data.ModelManager
@@ -65,10 +60,18 @@ data class EditorUiState(
     val originalCropBitmap: Bitmap? = null, // cropped, unenhanced (hold-to-compare)
     val pickSubjectMode: Boolean = false,
     val preset: EnhancePreset = EnhancePreset.NATURAL,
-    val customPresetName: String? = null,
     val platform: PlatformPreset = PlatformPreset.NONE,
-    val onlineResult: Bitmap? = null,
-    val onlineBusy: String? = null,
+    /** Result of an AI feature (on-device model or labeled fallback). */
+    val aiResult: Bitmap? = null,
+    /** Label of the AI feature currently running, null when idle. */
+    val aiBusy: String? = null,
+    /** 0..1 progress of the running AI feature, null when idle. */
+    val aiProgress: Float? = null,
+    /** LaMa brush mode: coret di atas foto hasil crop. */
+    val eraseMode: Boolean = false,
+    val eraseStrokes: List<AiMath.Stroke> = emptyList(),
+    /** Brush radius, normalized to photo width. */
+    val brushRadius: Float = 0.045f,
     val previewMs: Long = 0,
     val saving: Boolean = false,
     val saved: SavedPhoto? = null,
@@ -167,17 +170,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             refreshModels()
         }
     }
-    fun saveCloudflare(accountId: String, token: String?) {
-        viewModelScope.launch(Dispatchers.Default) {
-            val ok = try { settingsStore.saveCloudflare(accountId, token) } catch (_: Throwable) { false }
-            _editor.update { it.copy(message = if (ok)
-                "Cloudflare tersimpan"
-                else "Gagal mengenkripsi token Cloudflare") }
-        }
-    }
-    fun setAdvancedProvider(enabled: Boolean) {
-        viewModelScope.launch { try { settingsStore.setAdvancedProvider(enabled) } catch (_: Throwable) {} }
-    }
     private val tracker = SubjectTracker()
     @Volatile private var busy = false
     @Volatile private var lastAnalysisMs = 0L
@@ -196,6 +188,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             val ok = OpenCvInit.init()
             _state.update { it.copy(openCvReady = ok) }
         }
+        viewModelScope.launch(Dispatchers.Default) {
+            // v1.4.0: wipe settings/keys left by the removed cloud features.
+            try { settingsStore.migrateLegacy() } catch (_: Throwable) {}
+        }
         viewModelScope.launch {
             settingsStore.state.collect { _settings.value = it }
         }
@@ -212,38 +208,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 pm?.currentThermalStatus ?: -1 else -1
             thermalPolicy = ThermalLogic.policy(status, pm?.isPowerSaveMode == true)
         } catch (_: Throwable) { /* keep default policy */ }
-    }
-
-    fun setMode(mode: AppMode) {
-        viewModelScope.launch { try { settingsStore.setMode(mode) } catch (_: Throwable) {} }
-        _state.update { it.copy(status = if (mode == AppMode.ONLINE)
-            "Online"
-            else "Offline") }
-    }
-
-    fun saveProvider(cfg: ProviderConfig, apiKey: String?, packUrl: String) {
-        viewModelScope.launch(Dispatchers.Default) {
-            val ok = try { settingsStore.saveProvider(cfg, apiKey, packUrl) }
-                catch (_: Throwable) { false }
-            _editor.update { it.copy(message = if (ok)
-                "Pengaturan tersimpan"
-                else "Gagal menyimpan API key") }
-        }
-    }
-
-    fun fetchPresetPack() {
-        val url = _settings.value.presetPackUrl
-        _editor.update { it.copy(message = "Mengunduh preset…") }
-        viewModelScope.launch(Dispatchers.Default) {
-            val (pack, msg) = OnlineClient.fetchPresetPack(url)
-            if (pack != null) {
-                val cur = _settings.value.presetPackVersion
-                try { settingsStore.savePresetPack(pack) } catch (_: Throwable) {}
-                _editor.update { it.copy(message =
-                    if (pack.version > cur) msg
-                    else msg) }
-            } else _editor.update { it.copy(message = msg) }
-        }
     }
 
     fun resetLearning() {
@@ -345,6 +309,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeEditor() {
         editorGeneration.incrementAndGet()
+        aiCancel = true
+        aiJob?.cancel()
         editorJob?.cancel()
         previewJob?.cancel()
         previewGeneration.incrementAndGet()
@@ -359,189 +325,252 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectStyle(style: CandidateStyle) {
         recordLearning("style:" + style.name)
-        _editor.update { it.copy(selectedStyle = style, manualCrop = null, saved = null, onlineResult = null) }
+        _editor.update { it.copy(selectedStyle = style, manualCrop = null, saved = null, aiResult = null) }
         refreshPreview()
     }
 
     fun selectPreset(preset: EnhancePreset) {
         recordLearning("preset:" + preset.name)
-        _editor.update { it.copy(preset = preset, customPresetName = null, saved = null, onlineResult = null) }
-        refreshPreview()
-    }
-
-    fun selectCustomPreset(name: String) {
-        recordLearning("preset:custom:" + name)
-        _editor.update { it.copy(customPresetName = name, saved = null, onlineResult = null) }
+        _editor.update { it.copy(preset = preset, saved = null, aiResult = null) }
         refreshPreview()
     }
 
     fun selectPlatform(platform: PlatformPreset) {
         val e = _editor.value
-        _editor.update { it.copy(platform = platform, saved = null, onlineResult = null) }
+        _editor.update { it.copy(platform = platform, saved = null, aiResult = null) }
         if (platform != PlatformPreset.NONE && e.aspect != platform.aspect) {
             selectAspect(platform.aspect)
         } else refreshPreview()
     }
 
-    /** Online feature: the ONLY path that uploads, on explicit user press.
-     *  Default route = Cloudflare Workers AI free tier (zero cost).
-     *  Generic provider only when user enabled it in advanced settings. */
-    fun runOnlineFeature(feature: OnlineFeature, prompt: String) {
-        val e = _editor.value
-        if (_settings.value.mode != AppMode.ONLINE) {
-            _editor.update { it.copy(message = "Aktifkan Online dulu") }
-            return
-        }
-        val st = _settings.value
-        val useGeneric = st.advancedProviderEnabled && st.provider.configured
-        if (!useGeneric) {
-            val guard = Cloudflare.guard(st.cfAccountId, st.hasCfToken)
-            if (guard != null) { _editor.update { it.copy(message = guard) }; return }
-            val remaining = st.quota.remaining(QuotaState.todayUtc())
-            if (remaining < 40) {
-                _editor.update { it.copy(message =
-                    "Kuota hampir habis — sisa ${remaining.toInt()}") }
-                return
-            }
-        }
-        val bmp = e.sourceBitmap ?: return
-        val crop = e.activeCrop ?: return
-        val f = e.features ?: return
-        if (e.onlineBusy != null) return
-        _editor.update { it.copy(onlineBusy = feature.label,
-            message = "${feature.label}…") }
-        viewModelScope.launch(Dispatchers.Default) {
-            val params = currentParams(f, e)
-            val cropped = EnhanceEngine.cropAndEnhance(bmp, crop, params)
-            val result = if (cropped == null)
-                OnlineClient.Result.Failure("Crop tidak bisa disiapkan")
-            else if (useGeneric) OnlineClient.runFeature(st.provider,
-                try { settingsStore.apiKey() } catch (_: Throwable) { "" },
-                feature, prompt.ifBlank { feature.promptHint }, cropped)
-            else {
-                val r = OnlineClient.runCloudflareEdit(st.cfAccountId,
-                    try { settingsStore.cfToken() } catch (_: Throwable) { "" },
-                    feature, prompt, cropped)
-                if (r is OnlineClient.Result.Success) {
-                    val (iw, ih) = Cloudflare.inputSize(cropped.width, cropped.height)
-                    val (ow, oh) = Cloudflare.outputSize(cropped.width, cropped.height)
-                    try { settingsStore.recordQuota(
-                        Cloudflare.estimateNeurons(iw, ih, ow, oh)) } catch (_: Throwable) {}
-                    OnlineClient.Result.Success(
-                        OfflineEngine.blendBackToOriginal(r.bitmap, cropped), r.note)
-                } else r
-            }
-            if (cropped != null && cropped !== bmp) cropped.recycle()
-            _editor.update { cur ->
-                when (result) {
-                    is OnlineClient.Result.Success -> cur.copy(
-                        onlineBusy = null, onlineResult = result.bitmap, saved = null,
-                        message = result.note)
-                    is OnlineClient.Result.Failure -> cur.copy(
-                        onlineBusy = null, message = result.message)
-                }
-            }
-        }
-    }
+    // ---------- Fitur AI di perangkat (v1.4.0) ----------
 
-    fun runGenerate(prompt: String) {
-        val st = _settings.value
-        if (st.mode != AppMode.ONLINE) {
-            _editor.update { it.copy(message = "Aktifkan Mode Online dulu") }; return
-        }
-        val guard = Cloudflare.guard(st.cfAccountId, st.hasCfToken)
-        if (guard != null) { _editor.update { it.copy(message = guard) }; return }
-        if (_editor.value.onlineBusy != null) return
-        _editor.update { it.copy(onlineBusy = "Generate",
-            message = "Generate…") }
-        viewModelScope.launch(Dispatchers.Default) {
-            val result = OnlineClient.runCloudflareGenerate(st.cfAccountId,
-                try { settingsStore.cfToken() } catch (_: Throwable) { "" }, prompt)
-            if (result is OnlineClient.Result.Success) {
-                try { settingsStore.recordQuota(Cloudflare.estimateGenerateNeurons()) }
-                catch (_: Throwable) {}
-            }
-            _editor.update { cur ->
-                when (result) {
-                    is OnlineClient.Result.Success -> cur.copy(onlineBusy = null,
-                        onlineResult = result.bitmap, saved = null,
-                        message = result.note)
-                    is OnlineClient.Result.Failure -> cur.copy(
-                        onlineBusy = null, message = result.message)
-                }
-            }
-        }
-    }
+    @Volatile private var aiCancel = false
+    private var aiJob: Job? = null
 
-    /** Offline OpenCV fallback features (labeled, not AI models). */
-    fun runOfflineFeature(kind: String) {
-        val e = _editor.value
-        val bmp = e.sourceBitmap ?: return
-        val crop = e.activeCrop ?: return
-        val f = e.features ?: return
-        if (e.onlineBusy != null) return
-        _editor.update { it.copy(onlineBusy = kind, message = "Memproses…") }
-        viewModelScope.launch(Dispatchers.Default) {
-            val cropped = EnhanceEngine.cropAndEnhance(bmp, crop, currentParams(f, e))
-            var note = ""
-            val out = if (cropped == null) null else when (kind) {
-                "upscale" -> {
-                    val esrgan = com.df4tech.frameai.data.ModelCatalog.byId("realesrgan-x4v3")
-                    val modelFile = esrgan?.let { modelManager.installedFile(it) }
-                    val ai = modelFile?.let {
-                        com.df4tech.frameai.core.advanced.OnnxUpscale.upscale(it, cropped)
-                    }
-                    if (ai != null) {
-                        note = "Upscale AI selesai"
-                        ai
-                    } else {
-                        note = if (modelFile == null)
-                            "Upscale 2x (OpenCV) — unduh Real-ESRGAN untuk AI"
-                        else
-                            "Upscale 2x (OpenCV)"
-                        OfflineEngine.upscale2x(cropped)
-                    }
-                }
-                "denoise" -> { note = "Denoise selesai (OpenCV)"; OfflineEngine.denoiseStrong(cropped) }
-                "inpaint" -> {
-                    val distractors = OfflineEngine.edgeDistractors(e.subjects, e.primary)
-                    // Map distractor box from full image into crop space.
-                    val d = distractors.firstOrNull()
-                    if (d == null) { note = "Tidak ada pengganggu"; null }
-                    else {
-                        val local = NormRect(
-                            ((d.box.left - crop.left) / crop.width).coerceIn(0f, 1f),
-                            ((d.box.top - crop.top) / crop.height).coerceIn(0f, 1f),
-                            ((d.box.right - crop.left) / crop.width).coerceIn(0f, 1f),
-                            ((d.box.bottom - crop.top) / crop.height).coerceIn(0f, 1f))
-                        note = "Pengganggu dihapus (OpenCV)"
-                        OfflineEngine.inpaintBox(cropped, local)
-                    }
-                }
-                else -> null
-            }
-            if (cropped != null && cropped !== bmp && cropped !== out) cropped.recycle()
-            _editor.update { cur ->
-                if (out != null) cur.copy(onlineBusy = null, onlineResult = out, saved = null,
-                    message = note)
-                else cur.copy(onlineBusy = null,
-                    message = note.ifBlank { "Gagal diproses" })
-            }
-        }
-    }
+    fun cancelAi() { aiCancel = true }
 
-    fun clearOnlineResult() {
-        _editor.update { it.copy(onlineResult = null, saved = null,
+    fun clearAiResult() {
+        _editor.update { it.copy(aiResult = null, saved = null,
             message = "Hasil dibuang") }
     }
 
-    private fun currentParams(f: SceneFeatures, e: EditorUiState): EnhanceParams {
-        val base = EnhancePlanner.plan(f, e.intensity)
-        val custom = e.customPresetName?.let { name ->
-            _settings.value.customPresets.firstOrNull { it.name == name } }
-        return custom?.applyTo(base, e.intensity)
-            ?: PresetPlanner.apply(base, e.preset, f, e.intensity)
+    private fun modelFile(id: String): java.io.File? =
+        com.df4tech.frameai.data.ModelCatalog.byId(id)
+            ?.let { modelManager.installedFile(it) }
+
+    /**
+     * Run one AI feature on the cropped+enhanced photo. Kinds:
+     * upscale (Real-ESRGAN / OpenCV 2x), denoise (SCUNet / OpenCV),
+     * deblur (NAFNet / OpenCV sharpen), colorize (DDColor, no fake
+     * fallback), inpaint (edge-distractor removal, OpenCV Telea).
+     * The result message always names the model or fallback used.
+     * Busy label + progress + cancel live in EditorUiState.
+     */
+    fun runAiFeature(kind: String) {
+        val e = _editor.value
+        val bmp = e.sourceBitmap ?: return
+        val crop = e.activeCrop ?: return
+        val f = e.features ?: return
+        if (e.aiBusy != null) return
+        val label = when (kind) {
+            "upscale" -> "Upscale"; "denoise" -> "Denoise"
+            "deblur" -> "Deblur"; "colorize" -> "Colorize"
+            "inpaint" -> "Hapus pengganggu"; else -> kind
+        }
+        aiCancel = false
+        _editor.update { it.copy(aiBusy = kind, aiProgress = 0f,
+            message = "$label…") }
+        val gen = editorGeneration.get()
+        aiJob = viewModelScope.launch(Dispatchers.Default) {
+            val cropped = EnhanceEngine.cropAndEnhance(bmp, crop, currentParams(f, e))
+            var note = ""
+            var out: Bitmap? = null
+            if (cropped == null) {
+                note = "Crop tidak bisa disiapkan"
+            } else {
+                // Working copy capped for RAM; upscale keeps its own cap.
+                val work = if (kind == "upscale" || kind == "inpaint") cropped
+                    else capWork(cropped)
+                val cappedNote = if (work !== cropped)
+                    " (dibatasi ${OnnxModels.MAX_WORK_LONG}px)" else ""
+                val progress: (Float) -> Unit = { p ->
+                    _editor.update { cur ->
+                        if (cur.aiBusy == kind) cur.copy(aiProgress = p) else cur
+                    }
+                }
+                when (kind) {
+                    "upscale" -> {
+                        val file = modelFile("realesrgan-x4v3")
+                        val ai = file?.let { OnnxUpscale.upscale(it, cropped) }
+                        if (ai != null) { note = "Upscale AI selesai (Real-ESRGAN)"; out = ai }
+                        else {
+                            note = if (file == null)
+                                "Upscale 2x (OpenCV) — unduh Real-ESRGAN untuk AI"
+                            else "Upscale 2x (OpenCV) — model gagal jalan"
+                            out = OfflineEngine.upscale2x(cropped)
+                        }
+                    }
+                    "denoise" -> {
+                        val file = modelFile("scunet")
+                        val r = file?.let {
+                            OnnxModels.denoise(it, work, { aiCancel }, progress)
+                        }
+                        if (r?.bitmap != null) {
+                            note = "Denoise AI selesai (SCUNet)$cappedNote"; out = r.bitmap
+                        } else if (r?.note == "Dibatalkan") {
+                            note = "Denoise dibatalkan"
+                        } else {
+                            note = if (file == null)
+                                "Denoise selesai (OpenCV) — unduh SCUNet untuk AI"
+                            else "Denoise selesai (OpenCV) — ${r?.note}"
+                            out = OfflineEngine.denoiseStrong(work)
+                        }
+                    }
+                    "deblur" -> {
+                        val file = modelFile("nafnet")
+                        val r = file?.let {
+                            OnnxModels.deblur(it, work, { aiCancel }, progress)
+                        }
+                        if (r?.bitmap != null) {
+                            note = "Deblur AI selesai (NAFNet)$cappedNote"; out = r.bitmap
+                        } else if (r?.note == "Dibatalkan") {
+                            note = "Deblur dibatalkan"
+                        } else {
+                            note = if (file == null)
+                                "Deblur OpenCV selesai — unduh NAFNet untuk AI"
+                            else "Deblur OpenCV selesai — ${r?.note}"
+                            out = OfflineEngine.sharpenLight(work)
+                        }
+                    }
+                    "colorize" -> {
+                        val file = modelFile("ddcolor-tiny")
+                        if (file == null) {
+                            note = "Unduh DDColor dulu untuk colorize"
+                        } else {
+                            val r = OnnxModels.colorize(file, work, { aiCancel }, progress)
+                            if (r.bitmap != null) {
+                                note = "Colorize AI selesai (DDColor)$cappedNote"
+                                out = r.bitmap
+                            } else note = if (r.note == "Dibatalkan")
+                                "Colorize dibatalkan" else "Colorize gagal — ${r.note}"
+                        }
+                    }
+                    "inpaint" -> {
+                        val d = OfflineEngine.edgeDistractors(e.subjects, e.primary)
+                            .firstOrNull()
+                        if (d == null) note = "Tidak ada pengganggu di tepi"
+                        else {
+                            val local = NormRect(
+                                ((d.box.left - crop.left) / crop.width).coerceIn(0f, 1f),
+                                ((d.box.top - crop.top) / crop.height).coerceIn(0f, 1f),
+                                ((d.box.right - crop.left) / crop.width).coerceIn(0f, 1f),
+                                ((d.box.bottom - crop.top) / crop.height).coerceIn(0f, 1f))
+                            note = "Pengganggu dihapus (OpenCV)"
+                            out = OfflineEngine.inpaintBox(cropped, local)
+                        }
+                    }
+                    else -> note = "Fitur tidak dikenal"
+                }
+                if (work !== cropped && work !== out) work.recycle()
+            }
+            if (cropped != null && cropped !== bmp && cropped !== out) cropped.recycle()
+            _editor.update { cur ->
+                when {
+                    gen != editorGeneration.get() || !cur.open -> cur
+                    out != null -> cur.copy(aiBusy = null, aiProgress = null,
+                        aiResult = out, saved = null, message = note)
+                    else -> cur.copy(aiBusy = null, aiProgress = null,
+                        message = note.ifBlank { "Gagal diproses" })
+                }
+            }
+        }
     }
+
+    /** Downscale a working copy so the long side fits the AI cap. */
+    private fun capWork(bmp: Bitmap): Bitmap {
+        val (w, h) = AiMath.capLongSide(bmp.width, bmp.height, OnnxModels.MAX_WORK_LONG)
+        if (w == bmp.width && h == bmp.height) return bmp
+        return try { Bitmap.createScaledBitmap(bmp, w, h, true) }
+            catch (_: Throwable) { bmp }
+    }
+
+    // ---------- Hapus objek (LaMa, coret manual) ----------
+
+    fun setEraseMode(on: Boolean) {
+        _editor.update { it.copy(eraseMode = on,
+            eraseStrokes = if (on) it.eraseStrokes else emptyList(),
+            message = if (on) "Coret objek yang mau dihapus" else it.message) }
+    }
+
+    fun addEraseStroke(stroke: AiMath.Stroke) {
+        if (stroke.points.isEmpty()) return
+        _editor.update { it.copy(eraseStrokes = it.eraseStrokes + stroke) }
+    }
+
+    fun clearEraseStrokes() = _editor.update { it.copy(eraseStrokes = emptyList()) }
+
+    fun setBrushRadius(r: Float) =
+        _editor.update { it.copy(brushRadius = r.coerceIn(0.012f, 0.12f)) }
+
+    /** Apply the brush mask through LaMa on the cropped+enhanced photo. */
+    fun applyErase() {
+        val e = _editor.value
+        val bmp = e.sourceBitmap ?: return
+        val crop = e.activeCrop ?: return
+        val f = e.features ?: return
+        if (e.aiBusy != null) return
+        if (e.eraseStrokes.isEmpty()) {
+            _editor.update { it.copy(message = "Coret dulu objeknya") }
+            return
+        }
+        val file = modelFile("lama")
+        if (file == null) {
+            _editor.update { it.copy(message = "Unduh LaMa dulu untuk hapus objek") }
+            return
+        }
+        aiCancel = false
+        _editor.update { it.copy(aiBusy = "erase", aiProgress = 0f,
+            message = "Hapus objek…") }
+        val gen = editorGeneration.get()
+        val strokes = e.eraseStrokes
+        aiJob = viewModelScope.launch(Dispatchers.Default) {
+            val cropped = EnhanceEngine.cropAndEnhance(bmp, crop, currentParams(f, e))
+            var note = ""
+            var out: Bitmap? = null
+            if (cropped == null) {
+                note = "Crop tidak bisa disiapkan"
+            } else {
+                val work = capWork(cropped)
+                val mask = AiMath.rasterizeStrokes(strokes, work.width, work.height)
+                val r = OnnxModels.erase(file, work, mask, { aiCancel }) { p ->
+                    _editor.update { cur ->
+                        if (cur.aiBusy == "erase") cur.copy(aiProgress = p) else cur
+                    }
+                }
+                if (r.bitmap != null) {
+                    note = "Objek dihapus (LaMa)" +
+                        if (work !== cropped) " (dibatasi ${OnnxModels.MAX_WORK_LONG}px)" else ""
+                    out = r.bitmap
+                } else note = if (r.note == "Dibatalkan")
+                    "Hapus objek dibatalkan" else "Hapus objek gagal — ${r.note}"
+                if (work !== cropped && work !== out) work.recycle()
+            }
+            if (cropped != null && cropped !== bmp && cropped !== out) cropped.recycle()
+            _editor.update { cur ->
+                when {
+                    gen != editorGeneration.get() || !cur.open -> cur
+                    out != null -> cur.copy(aiBusy = null, aiProgress = null,
+                        aiResult = out, saved = null, eraseMode = false,
+                        eraseStrokes = emptyList(), message = note)
+                    else -> cur.copy(aiBusy = null, aiProgress = null, message = note)
+                }
+            }
+        }
+    }
+
+    private fun currentParams(f: SceneFeatures, e: EditorUiState): EnhanceParams =
+        PresetPlanner.apply(EnhancePlanner.plan(f, e.intensity), e.preset, f, e.intensity)
 
     fun selectAspect(aspect: AspectChoice) {
         val e = _editor.value
@@ -549,12 +578,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val f = e.features ?: return
         val candidates = CropEngine.generate(
             e.primary, f, bmp.width.toFloat() / bmp.height, aspect)
-        _editor.update { it.copy(aspect = aspect, candidates = candidates, manualCrop = null, saved = null, onlineResult = null) }
+        _editor.update { it.copy(aspect = aspect, candidates = candidates, manualCrop = null, saved = null, aiResult = null) }
         refreshPreview()
     }
 
     fun setIntensity(v: Float) {
-        _editor.update { it.copy(intensity = v.coerceIn(0f, 1f), saved = null, onlineResult = null) }
+        _editor.update { it.copy(intensity = v.coerceIn(0f, 1f), saved = null, aiResult = null) }
         refreshPreview(debounceMs = 120)
     }
 
@@ -585,7 +614,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun dragCrop(dx: Float, dy: Float) {
         val e = _editor.value
         val crop = e.activeCrop ?: return
-        _editor.update { it.copy(manualCrop = CropEngine.moveCrop(crop, dx, dy), saved = null, onlineResult = null) }
+        _editor.update { it.copy(manualCrop = CropEngine.moveCrop(crop, dx, dy), saved = null, aiResult = null) }
         refreshPreview(debounceMs = 80)
     }
 
@@ -595,7 +624,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val crop = e.activeCrop ?: return
         val scaled = CropEngine.scaleCrop(
             crop, factor, bmp.width.toFloat() / bmp.height, e.aspect)
-        _editor.update { it.copy(manualCrop = scaled, saved = null, onlineResult = null) }
+        _editor.update { it.copy(manualCrop = scaled, saved = null, aiResult = null) }
         refreshPreview(debounceMs = 80)
     }
 
@@ -618,7 +647,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             // Preview on a downscaled copy (thermal-adaptive); export stays full-res.
             val previewSrc = downscaleForPreview(bmp)
             val cacheKey = listOf(crop.left, crop.top, crop.width, crop.height,
-                e.preset.name, e.customPresetName ?: "",
+                e.preset.name,
                 (e.intensity * 20).toInt(), previewSrc.width).joinToString("|")
             val cached = previewCache.get(cacheKey)
             val enhanced = cached ?: EnhanceEngine.cropAndEnhance(previewSrc, crop, params)
@@ -668,10 +697,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         _editor.update { it.copy(saving = true, message = null) }
         viewModelScope.launch(Dispatchers.Default) {
             val app = getApplication<Application>()
-            val online = e.onlineResult
-            val result = if (online != null) {
-                // Online result is already the cropped, processed image.
-                try { online.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
+            val ai = e.aiResult
+            val result = if (ai != null) {
+                // AI result is already the cropped, processed image.
+                try { ai.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
             } else {
                 val full = PhotoStore.loadBitmap(app, uri, maxDim = 4096)
                 if (full == null) null else {
@@ -682,9 +711,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             val cand = e.selected
-            val description = "FRAME AI " + (if (e.onlineResult != null) "online " else "offline ") +
+            val description = "FRAME AI " + (if (e.aiResult != null) "AI " else "") +
                 "crop ${e.aspect.label} gaya ${e.selectedStyle.labelId} preset " +
-                (e.customPresetName ?: e.preset.label) +
+                e.preset.label +
                 (cand?.let { " skor ${it.score.toInt()}/100" } ?: "") +
                 " intensitas ${(e.intensity * 100).toInt()}%"
             val saved = result?.let { PhotoStore.saveJpeg(app, it, description) }

@@ -21,9 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldColors
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -118,20 +116,6 @@ object Glass {
 
 /** True when decorative blur is allowed (API 31+ and not battery saver). */
 val LocalGlassBlur = compositionLocalOf { Build.VERSION.SDK_INT >= 31 }
-
-/** Outlined text fields: netral, fokus brass. */
-@Composable
-fun glassTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Glass.TextPrimary,
-    unfocusedTextColor = Glass.TextPrimary,
-    focusedContainerColor = Glass.SurfaceDeep.copy(alpha = 0.55f),
-    unfocusedContainerColor = Glass.SurfaceDeep.copy(alpha = 0.55f),
-    cursorColor = Glass.Accent,
-    focusedBorderColor = Glass.Accent,
-    unfocusedBorderColor = Glass.Hairline,
-    focusedLabelColor = Glass.AccentSoft,
-    unfocusedLabelColor = Glass.TextMuted,
-)
 
 /**
  * Komponen satu lapis v1.3.4 — pola kamera profesional (Halide /

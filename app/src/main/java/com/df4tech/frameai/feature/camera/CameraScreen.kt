@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.df4tech.frameai.core.camera.CameraController
-import com.df4tech.frameai.core.advanced.AppMode
 import com.df4tech.frameai.feature.editor.EditorScreen
 import com.df4tech.frameai.feature.settings.SettingsDialog
 import com.df4tech.frameai.ui.Glass
@@ -71,7 +70,6 @@ fun CameraScreen(vm: CameraViewModel) {
     val owner = LocalLifecycleOwner.current
     val state by vm.state.collectAsStateWithLifecycle()
     val editor by vm.editor.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
     var showSettings by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -140,13 +138,8 @@ fun CameraScreen(vm: CameraViewModel) {
     if (showSettings) {
         val models by vm.models.collectAsStateWithLifecycle()
         val modelDownload by vm.modelDownload.collectAsStateWithLifecycle()
-        SettingsDialog(settings, models, modelDownload,
+        SettingsDialog(models, modelDownload,
             onDismiss = { showSettings = false },
-            onMode = { vm.setMode(it) },
-            onSaveProvider = { cfg, key, pack -> vm.saveProvider(cfg, key, pack) },
-            onSaveCloudflare = { id, token -> vm.saveCloudflare(id, token) },
-            onSetAdvanced = { vm.setAdvancedProvider(it) },
-            onFetchPack = { vm.fetchPresetPack() },
             onResetLearning = { vm.resetLearning() },
             onDownloadModel = { m -> vm.downloadModel(m) },
             onDownloadAllModels = { vm.downloadAllModels() },
@@ -260,8 +253,9 @@ fun CameraScreen(vm: CameraViewModel) {
             }
         }
 
-        // Zona jempol bawah: status tipis, strip mode, baris jepret.
+        // Zona jempol bawah: status tipis + baris jepret.
         // Tanpa kartu: hanya scrim gradien menyatu ke tepi layar.
+        // v1.4.0 tidak ada strip mode — semua di perangkat.
         Box(Modifier.fillMaxWidth().height(if (isLandscape) 150.dp else 220.dp)
             .align(Alignment.BottomCenter)
             .background(Brush.verticalGradient(
@@ -275,16 +269,6 @@ fun CameraScreen(vm: CameraViewModel) {
                     letterSpacing = 1.5.sp)
                 Spacer(Modifier.height(Glass.SpaceXs))
             }
-            // Strip mode teks (pola iPhone/Pixel), bukan chip pill.
-            Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceLg)) {
-                TextAction("OFFLINE", selected = settings.mode == AppMode.OFFLINE) {
-                    vm.setMode(AppMode.OFFLINE)
-                }
-                TextAction("ONLINE", selected = settings.mode == AppMode.ONLINE) {
-                    vm.setMode(AppMode.ONLINE)
-                }
-            }
-            Spacer(Modifier.height(Glass.SpaceSm))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 // Kiri: galeri / edit foto terakhir (satu target).
