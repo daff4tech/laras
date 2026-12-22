@@ -86,10 +86,12 @@ build debug memakai debug keystore bawaan Android Studio/Gradle.
 
 ## Status jujur
 
-- v1.4.0 lulus 50/50 unit test dan build terverifikasi, tetapi
-  **belum teruji di HP fisik** oleh pengembang; penilaian akhir di
-  perangkat pengguna. Lihat [`docs/TEST-REPORT-v1.4.0.md`](docs/TEST-REPORT-v1.4.0.md).
-- Kecepatan inferensi tiap model di perangkat pengguna belum terukur.
+- **Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB, Android 16). Belum diuji di perangkat lain.**
+- v1.4.0 lulus 50/50 unit test dan build terverifikasi. Lihat
+  [`docs/TEST-REPORT-v1.4.0.md`](docs/TEST-REPORT-v1.4.0.md).
+- Spesifikasi minimum di atas adalah estimasi; perangkat selain
+  Infinix NOTE 50X 5G belum diuji, jadi kecepatan inferensi dan
+  pengalaman di perangkat lain bisa berbeda.
 
 ## Struktur project
 
