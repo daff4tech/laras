@@ -1,6 +1,5 @@
 package com.df4tech.frameai.ui
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,6 +87,17 @@ object Glass {
     /** Tinggi baris daftar satu lapis (target sentuh aman). */
     val RowHeight = 56.dp
 
+    // ---- Zona bawah v1.5.1: satu sumber kebenaran toolbar nav ----
+    // Toolbar melayang di MainActivity: tinggi isi 56dp (TextAction
+    // min 48dp + padding vertikal toolbar 4+4dp), margin bawah 14dp
+    // di atas inset navigation bar. Tepi atas toolbar berada
+    // 14+56 = 70dp di atas inset; konten bawah tiap layar wajib
+    // berhenti minimal NavContentClearance (70 + celah 14dp) di atas
+    // inset yang sama agar tidak tertimpa (bug screenshot v1.5.0).
+    val NavToolbarHeight = 56.dp
+    val NavBottomMargin = 14.dp
+    val NavContentClearance = 84.dp
+
     /**
      * Kaca netral: dua netral berdekatan, alpha tinggi agar teks muted
      * tetap >= 4,5:1 di atas preview putih murni sekalipun.
@@ -99,23 +108,7 @@ object Glass {
             PanelBottom.copy(alpha = (alpha + 0.22f).coerceAtMost(0.94f)),
         ))
 
-    /**
-     * Chip terpilih: aksen brass solid (tanpa gradien). Tidak terpilih:
-     * netral terangkat transparan + hairline.
-     */
-    fun chipBrush(selected: Boolean): Brush =
-        if (selected) SolidColor(Accent)
-        else SolidColor(SurfaceRaised.copy(alpha = 0.78f))
-
-    /** Hairline tepi kaca, sangat halus. */
-    fun edgeBrush(): Brush = SolidColor(Hairline)
-
-    /** Warna teks chip: gelap di atas brass, putih hangat selainnya. */
-    fun onChip(selected: Boolean): Color = if (selected) OnAccent else TextPrimary
 }
-
-/** True when decorative blur is allowed (API 31+ and not battery saver). */
-val LocalGlassBlur = compositionLocalOf { Build.VERSION.SDK_INT >= 31 }
 
 /**
  * Komponen satu lapis v1.3.4 — pola kamera profesional (Halide /
@@ -185,12 +178,7 @@ fun TextAction(
  * atas preview kamera) — fallback translucent ini yang dipakai,
  * sesuai brief 4.2. Foto/viewfinder tetap prioritas visual.
  */
-object FrameType {
-    val Brand = 13.sp; val Title = 20.sp; val Body = 15.sp
-    val Label = 13.sp; val Caption = 11.sp
-}
 object FrameRadius { val Small = 10.dp; val Medium = 14.dp; val Large = 20.dp; val Pill = 50.dp }
-object FrameIcon { val Small = 18.dp; val Medium = 22.dp; val Large = 26.dp }
 
 /** Permukaan kaca satu lapis: translucent + hairline + highlight atas. */
 @Composable
@@ -224,9 +212,3 @@ fun GlassToolbar(
     }
 }
 
-/** Indikator tab premium: garis brass bergerak (animasi di pemanggil). */
-@Composable
-fun PremiumTabIndicator(modifier: Modifier = Modifier) {
-    Box(modifier.width(22.dp).height(2.dp)
-        .clip(RoundedCornerShape(50)).background(Glass.Accent))
-}

@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
  * The viewfinder shows only the single subject point.
  */
 @Composable
-fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}, onOpenSettings: () -> Unit = {}) {
+fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val state by vm.state.collectAsStateWithLifecycle()
@@ -129,7 +129,10 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}, onOpenSett
     val reduceMotion = rememberReduceMotion()
 
     if (!hasPermission) {
-        Column(Modifier.fillMaxSize().background(Glass.Ink).padding(32.dp),
+        Column(Modifier.fillMaxSize().background(Glass.Ink)
+            .navigationBarsPadding()
+            .padding(start = 32.dp, end = 32.dp, top = 32.dp,
+                bottom = 32.dp + Glass.NavContentClearance),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text("FRAME AI", color = Glass.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
@@ -228,32 +231,26 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}, onOpenSett
         // Zona jempol bawah: status tipis + baris jepret.
         // Tanpa kartu: hanya scrim gradien menyatu ke tepi layar.
         // v1.4.0 tidak ada strip mode — semua di perangkat.
-        Box(Modifier.fillMaxWidth().height(if (isLandscape) 150.dp else 220.dp)
+        Box(Modifier.fillMaxWidth().height(if (isLandscape) 230.dp else 300.dp)
             .align(Alignment.BottomCenter)
             .background(Brush.verticalGradient(
                 listOf(Color.Transparent, Glass.Ink.copy(alpha = 0.72f)))))
+        // v1.5.1: baris bawah lama v1.4.0 (kotak Galeri kiri + Atur
+        // kanan) DIHAPUS — navigasi bawah v1.5.0 sudah menyediakan
+        // Galeri/Atur; yang tersisa hanya status + jepret, berhenti
+        // NavContentClearance di atas inset agar utuh di atas toolbar.
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceMd),
+            .padding(start = Glass.EdgePadding, end = Glass.EdgePadding,
+                top = Glass.SpaceMd, bottom = Glass.NavContentClearance),
             horizontalAlignment = Alignment.CenterHorizontally) {
             if (state.status.isNotBlank()) {
                 Text(state.status, color = Glass.TextSecondary, fontSize = 11.sp,
                     letterSpacing = 1.5.sp)
                 Spacer(Modifier.height(Glass.SpaceXs))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically) {
-                // Kiri: galeri / edit foto terakhir (satu target).
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp))
-                        .background(Glass.SurfaceRaised.copy(alpha = 0.65f))
-                        .border(1.dp, Glass.Hairline, RoundedCornerShape(10.dp))
-                        .clickable { onOpenGallery() }, contentAlignment = Alignment.Center) {
-                        Text("Galeri",
-                            color = Glass.TextPrimary, fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold)
-                    }
-                }
                 val shutterScale by animateFloatAsState(
                     if (capturing) 0.88f else 1f, spring(dampingRatio = 0.9f, stiffness = 420f), label = "shutter")
                 // Jepret: cincin putih + inti brass (pola shutter pro).
@@ -271,9 +268,6 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}, onOpenSett
                         contentAlignment = Alignment.Center) {
                         if (capturing) Text("…", color = Glass.OnAccent, fontSize = 24.sp)
                     }
-                }
-                Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
-                    TextAction("Atur") { onOpenSettings() }
                 }
             }
         }

@@ -74,8 +74,7 @@ class MainActivity : ComponentActivity() {
                         label = "destination") { dest ->
                         when (dest) {
                             Destination.CAMERA -> CameraScreen(vm,
-                                onOpenGallery = { destination = Destination.GALLERY },
-                                onOpenSettings = { destination = Destination.SETTINGS })
+                                onOpenGallery = { destination = Destination.GALLERY })
                             Destination.GALLERY -> GalleryScreen(
                                 onEditPhoto = { uri -> vm.openEditor(uri) },
                                 onOpenSettings = { destination = Destination.SETTINGS },
@@ -88,8 +87,7 @@ class MainActivity : ComponentActivity() {
                                 onCancelDownload = { vm.cancelModelDownload() },
                                 onDeleteModel = { vm.deleteModel(it) },
                                 onOpenAbout = { destination = Destination.ABOUT })
-                            Destination.ABOUT -> AboutScreen(
-                                onBack = { destination = Destination.SETTINGS })
+                            Destination.ABOUT -> AboutScreen()
                         }
                     }
                     // Editor bersama: dibuka dari kamera maupun galeri,
@@ -107,7 +105,7 @@ class MainActivity : ComponentActivity() {
                         GlassToolbar(
                             Modifier.align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
-                                .padding(horizontal = 56.dp, vertical = 14.dp)
+                                .padding(horizontal = 56.dp, vertical = Glass.NavBottomMargin)
                                 .fillMaxWidth()
                         ) {
                             TextAction("Kamera",

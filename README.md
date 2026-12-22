@@ -1,6 +1,6 @@
 # FRAME AI
 
-![Version](https://img.shields.io/badge/version-1.5.0-C9A15A)
+![Version](https://img.shields.io/badge/version-1.5.1-C9A15A)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-14120F)
 ![Architecture](https://img.shields.io/badge/arch-arm64--v8a-14120F)

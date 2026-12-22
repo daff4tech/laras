@@ -161,6 +161,6 @@ fun SettingsScreen(
             TextAction("›") { onOpenAbout() }
         }
         HairlineDivider()
-        Spacer(Modifier.height(120.dp)) // ruang nav bawah
+        Spacer(Modifier.height(Glass.NavContentClearance + Glass.SpaceLg)) // ruang nav bawah
     }
 }

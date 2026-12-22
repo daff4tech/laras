@@ -33,7 +33,7 @@ import com.df4tech.frameai.ui.TextAction
  * dengan banner dan logo D4TECH dari user sebagai resource aplikasi.
  */
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen() {
     val context = LocalContext.current
     val version = remember {
         try {
@@ -46,10 +46,8 @@ fun AboutScreen(onBack: () -> Unit) {
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Glass.SpaceSm),
-            verticalAlignment = Alignment.CenterVertically) {
-            TextAction("‹ Kembali") { onBack() }
-        }
+        // v1.5.1: Kembali lama dihapus — nav Atur kembali ke Pengaturan.
+        Spacer(Modifier.height(Glass.SpaceMd))
         // Banner lebar user, rasio dipertahankan, tepi membulat halus.
         Image(
             painterResource(R.drawable.d4tech_banner),
@@ -128,7 +126,7 @@ fun AboutScreen(onBack: () -> Unit) {
             Text("Lisensi MIT © DF4TECH. Model AI: Real-ESRGAN (BSD-3-Clause), " +
                 "LaMa, DDColor, SCUNet (Apache-2.0), NAFNet (MIT).",
                 color = Glass.TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
-            Spacer(Modifier.height(120.dp))
+            Spacer(Modifier.height(Glass.NavContentClearance + Glass.SpaceLg))
         }
     }
 }

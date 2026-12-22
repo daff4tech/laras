@@ -1,3 +1,36 @@
+# FRAME AI v1.5.1 (code13) — 2026-12-22
+
+Perbaikan UI tertimpa dari screenshot perangkat (Infinix NOTE 50X).
+
+## Akar masalah
+Toolbar navigasi kaca v1.5.0 melayang di atas semua layar, tetapi
+baris kontrol bawah lama v1.4.0 (kotak Galeri, jepret, Atur) masih
+dirender di posisi yang sama; layar lain hanya menghormati inset
+sistem tanpa ruang cadangan untuk toolbar itu sendiri.
+
+## Dihapus (bukan digeser)
+- Baris bawah lama kamera: kotak "Galeri" kiri + "Atur" kanan
+  (duplikat navigasi). Tersisa status + jepret tengah.
+- Dialog pengaturan lama v1.4.0 beserta tombol Atur di header
+  editor; model dikelola di tab AI + layar Pengaturan.
+- Tombol Kembali header lama di Galeri dan Tentang (duplikat
+  navigasi bawah; Back sistem tetap bekerja).
+- Komponen tak terpakai: indikator tab premium, blur lokal,
+  brush chip lama, token tipe/ikon tak terpakai.
+
+## Ruang cadangan toolbar
+Token tunggal: toolbar 56dp + margin 14dp = tepi atas 70dp di atas
+inset navigation bar; konten bawah semua layar berhenti 84dp di
+atas inset (celah 14dp): kamera, grid/album galeri, viewer,
+snackbar, pesan galeri, Pengaturan, Tentang. Editor (navigasi
+sembunyi) kini menghormati inset navigation bar pada panel dan
+overlay coret.
+
+Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB,
+Android 16). Belum diuji di perangkat lain.
+
+---
+
 # FRAME AI v1.5.0 (code12) — 2026-12-22
 
 Premium Photography Experience. Offline tetap mutlak: tidak ada cloud,

@@ -26,6 +26,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,7 +61,6 @@ import com.df4tech.frameai.domain.AspectChoice
 import com.df4tech.frameai.domain.CandidateStyle
 import com.df4tech.frameai.feature.camera.CameraViewModel
 import com.df4tech.frameai.feature.camera.EditorUiState
-import com.df4tech.frameai.feature.settings.SettingsDialog
 import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.SectionLabel
@@ -86,7 +86,6 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
     val context = LocalContext.current
     var comparing by remember { mutableStateOf(false) }
     val reduceMotion = rememberReduceMotion()
-    var showSettings by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(DashTab.CROP) }
     var panelLevel by remember { mutableIntStateOf(1) } // 0 ciut, 1 setengah, 2 penuh
     var showResult by remember { mutableStateOf(false) }
@@ -94,15 +93,6 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val models by vm.models.collectAsStateWithLifecycle()
     val modelDownload by vm.modelDownload.collectAsStateWithLifecycle()
-    if (showSettings) {
-        SettingsDialog(models, modelDownload,
-            onDismiss = { showSettings = false },
-            onResetLearning = { vm.resetLearning() },
-            onDownloadModel = { m -> vm.downloadModel(m) },
-            onDownloadAllModels = { vm.downloadAllModels() },
-            onCancelDownload = { vm.cancelModelDownload() },
-            onDeleteModel = { vm.deleteModel(it) })
-    }
     var imageBox by remember { mutableStateOf(IntSize.Zero) }
     // API 26-28: MediaStore insert needs WRITE_EXTERNAL_STORAGE. The shutter
     // path asks before capture, but the gallery path never did, so saving
@@ -143,7 +133,9 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                 TextAction("‹ Kembali") { vm.closeEditor() }
                 Text("FRAME AI", color = Glass.TextPrimary,
                     fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = 3.sp)
-                TextAction("Atur") { showSettings = true }
+                // v1.5.1: dialog pengaturan lama dihapus; model
+                // dikelola di tab AI dan layar Pengaturan navigasi.
+                Spacer(Modifier.width(64.dp))
             }
 
             if (e.loading) {
@@ -311,6 +303,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
             val missingModels = models.count { !it.installed }
             Column(Modifier.fillMaxWidth().height(panelHeight)
                 .background(Glass.SurfaceDeep)
+                .navigationBarsPadding()
                 .padding(horizontal = Glass.EdgePadding)) {
                 HairlineDivider()
                 // Handle: seret naik/turun atau ketuk untuk ganti tingkat.
@@ -771,6 +764,7 @@ private fun EraseOverlay(vm: CameraViewModel, e: EditorUiState) {
         // Kontrol coret di tepi bawah foto: ukuran kuas + aksi.
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .background(Glass.Ink.copy(alpha = 0.72f))
+            .navigationBarsPadding()
             .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceXs)) {
             Row(Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

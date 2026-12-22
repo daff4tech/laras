@@ -416,8 +416,9 @@ fun GalleryScreen(
                 Modifier.fillMaxWidth().padding(horizontal = Glass.SpaceSm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextAction("‹ Kembali") { handleBack() }
-                Column(Modifier.weight(1f)) {
+                // v1.5.1: tombol Kembali header lama dihapus —
+                // navigasi bawah + tombol Back sistem sudah cukup.
+                Column(Modifier.weight(1f).padding(start = Glass.SpaceSm)) {
                     Text("Galeri", color = Glass.TextPrimary, fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold)
                     Text(
@@ -606,7 +607,9 @@ fun GalleryScreen(
                                 onPrimary = { openPicker() },
                             )
                         } else {
-                            LazyColumn(Modifier.fillMaxSize()) {
+                            LazyColumn(Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    bottom = Glass.NavContentClearance + Glass.SpaceSm)) {
                                 visibleAlbums.forEach { album ->
                                     item(key = album.bucketId) {
                                         AlbumRow(album, thumbnailLoader) {
@@ -632,7 +635,8 @@ fun GalleryScreen(
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(3),
                             state = gridState,
-                            contentPadding = PaddingValues(2.dp),
+                            contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 2.dp,
+                                bottom = Glass.NavContentClearance + Glass.SpaceSm),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier.fillMaxSize(),
@@ -667,7 +671,8 @@ fun GalleryScreen(
                             CircularProgressIndicator(
                                 color = Glass.Accent,
                                 modifier = Modifier.align(Alignment.BottomCenter)
-                                    .padding(bottom = Glass.SpaceMd).size(24.dp))
+                                    .padding(bottom = Glass.NavContentClearance + Glass.SpaceMd)
+                                    .size(24.dp))
                         }
                     }
                 }
@@ -677,7 +682,8 @@ fun GalleryScreen(
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                .padding(Glass.SpaceMd),
+                .padding(start = Glass.SpaceMd, end = Glass.SpaceMd, top = Glass.SpaceMd,
+                    bottom = Glass.SpaceMd + Glass.NavContentClearance),
         ) { data ->
             Snackbar(
                 containerColor = Glass.SurfaceRaised,
@@ -914,7 +920,9 @@ private fun GalleryViewer(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Glass.SurfaceDeep.copy(alpha = 0.94f))
                 .navigationBarsPadding()
-                .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceSm),
+                .padding(start = Glass.EdgePadding, end = Glass.EdgePadding,
+                    top = Glass.SpaceSm,
+                    bottom = Glass.SpaceSm + Glass.NavContentClearance),
         ) {
             Text(photo.displayName, color = Glass.TextPrimary, fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1,
@@ -955,7 +963,8 @@ private fun GalleryMessageState(
     onTertiary: (() -> Unit)? = null,
 ) {
     Column(
-        Modifier.fillMaxSize().padding(Glass.SpaceXl),
+        Modifier.fillMaxSize().padding(start = Glass.SpaceXl, end = Glass.SpaceXl,
+            top = Glass.SpaceXl, bottom = Glass.SpaceXl + Glass.NavContentClearance),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
