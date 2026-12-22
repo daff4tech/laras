@@ -123,9 +123,8 @@ sebelum membuka PR.
 
 ## Kredit & lisensi
 
-FRAME AI © DF4TECH. Seluruh hak cipta dilindungi; repo ini diterbitkan
-untuk transparansi dan pembelajaran — belum ada lisensi open-source
-yang diberikan untuk kode FRAME AI.
+FRAME AI berlisensi [MIT](LICENSE) — Copyright (c) 2026 DF4TECH.
+Silakan gunakan, ubah, dan distribusikan sesuai ketentuan lisensi tersebut.
 
 Model dan library pihak ketiga tetap milik pemiliknya masing-masing:
 Real-ESRGAN (BSD-3-Clause), LaMa (Apache-2.0), DDColor (Apache-2.0),
