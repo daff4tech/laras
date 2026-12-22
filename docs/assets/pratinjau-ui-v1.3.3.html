@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FRAME AI v1.3.3 — Pratinjau UI</title>
+<style>
+*{box-sizing:border-box;margin:0;font-family:-apple-system,"Segoe UI",Roboto,sans-serif}
+body{background:#0B0A08;color:#F5F0E6;padding:28px 18px 48px}
+h1{font-size:15px;letter-spacing:4px}
+.sub{color:#B0A692;font-size:13px;margin:8px 0 26px}
+h2{font-size:11px;letter-spacing:3px;color:#B0A692;font-weight:600;margin:34px 0 14px}
+.row{display:flex;gap:18px;flex-wrap:wrap}
+.phone{width:300px;height:600px;border-radius:34px;border:1px solid rgba(245,240,230,.16);background:#14120F;overflow:hidden;position:relative;flex:none}
+.photo{position:absolute;inset:0;background:linear-gradient(165deg,#8a7a5c,#5c5142 34%,#33302a 62%,#191713)}
+.photo:after{content:"";position:absolute;left:18%;top:26%;width:64%;height:34%;border:2px solid #C9A15A;border-radius:4px}
+.top{position:absolute;top:0;left:0;right:0;padding:20px 18px;display:flex;justify-content:space-between;align-items:center}
+.word{font-size:12px;letter-spacing:3px;font-weight:700}
+.chip{display:inline-block;padding:9px 14px;border-radius:50px;font-size:12px;font-weight:600;background:rgba(31,28,22,.82);border:1px solid rgba(245,240,230,.14);color:#F5F0E6}
+.chip.on{background:#C9A15A;border-color:#C9A15A;color:#171106}
+.chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.panel{position:absolute;left:10px;right:10px;bottom:10px;border-radius:20px;background:linear-gradient(180deg,rgba(38,33,25,.92),rgba(16,14,11,.95));border:1px solid rgba(245,240,230,.14);padding:16px}
+.status{text-align:center;font-size:12px;letter-spacing:1px;color:#DCD4C4}
+.shutter{width:72px;height:72px;border-radius:50%;background:#C9A15A;border:3px solid #F5F0E6;margin:16px auto 2px}
+.tabs{display:flex;gap:4px;background:rgba(20,18,15,.78);border:1px solid rgba(245,240,230,.14);border-radius:50px;padding:4px}
+.tab{flex:1;text-align:center;padding:12px 0;border-radius:50px;font-size:13px;color:#B0A692;cursor:pointer}
+.tab.on{background:#1F1C16;color:#F5F0E6;font-weight:600}
+.tab.on i{display:inline-block;width:5px;height:5px;border-radius:50%;background:#C9A15A;margin-right:6px;vertical-align:2px}
+.handle{width:40px;height:4px;border-radius:50px;background:rgba(176,166,146,.55);margin:0 auto 14px}
+.card{background:rgba(31,28,22,.6);border:1px solid rgba(245,240,230,.14);border-radius:14px;padding:14px;margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.card.sel{background:rgba(201,161,90,.10);border-color:rgba(201,161,90,.75)}
+.lbl{font-size:11px;letter-spacing:2px;color:#B0A692;font-weight:600;margin-top:16px}
+.small{font-size:11px;color:#B0A692;margin-top:3px}
+.act{color:#D8B878;font-size:13px;font-weight:600}
+.save{margin-top:14px;background:#C9A15A;color:#171106;text-align:center;padding:15px;border-radius:50px;font-weight:600;font-size:15px}
+.bar{height:6px;border-radius:50px;background:#1F1C16;margin-top:8px;overflow:hidden}
+.bar i{display:block;height:100%;width:82%;background:#C9A15A}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.tile{background:rgba(31,28,22,.6);border:1px solid rgba(245,240,230,.14);border-radius:14px;padding:16px 12px;text-align:center;font-size:13px;font-weight:600}
+.tile.sel{background:rgba(201,161,90,.10);border-color:rgba(201,161,90,.75);color:#D8B878}
+.sw{display:flex;gap:10px;flex-wrap:wrap}
+.swatch{width:104px}.swatch i{display:block;height:52px;border-radius:12px;border:1px solid rgba(245,240,230,.14)}
+.swatch b{display:block;font-size:12px;margin-top:7px}.swatch span{font-size:11px;color:#B0A692}
+.note{color:#B0A692;font-size:13px;line-height:1.6;max-width:680px}
+</style></head><body>
+<h1>FRAME AI</h1>
+<p class="sub">v1.3.3 — elegan minimalis, tanpa ungu, teks seperlunya.</p>
+<h2>PALET</h2>
+<div class="sw">
+<div class="swatch"><i style="background:#0B0A08"></i><b>Ink</b><span>#0B0A08</span></div>
+<div class="swatch"><i style="background:#14120F"></i><b>Surface</b><span>#14120F</span></div>
+<div class="swatch"><i style="background:#1F1C16"></i><b>Raised</b><span>#1F1C16</span></div>
+<div class="swatch"><i style="background:#262119"></i><b>Kaca</b><span>#262119</span></div>
+<div class="swatch"><i style="background:#C9A15A"></i><b>Brass</b><span>#C9A15A</span></div>
+<div class="swatch"><i style="background:#F5F0E6"></i><b>Teks</b><span>#F5F0E6</span></div>
+<div class="swatch"><i style="background:#B0A692"></i><b>Muted</b><span>#B0A692</span></div>
+</div>
+<p class="note" style="margin-top:14px">v1.3.2: violet pekat, gradien senja, warna per fitur. v1.3.3: arang hangat, satu aksen brass, monokrom.</p>
+<h2>VIEWFINDER &amp; DASHBOARD</h2>
+<div class="row">
+<div class="phone"><div class="photo"></div>
+<div class="top"><span class="word">FRAME AI</span><span><span class="chip">Galeri</span> <span class="chip">Flash</span> <span class="chip">Putar</span></span></div>
+<div style="position:absolute;top:74px;left:0;right:0" class="chips"><span class="chip on">Offline</span><span class="chip">Online</span><span class="chip">Pengaturan</span></div>
+<div class="panel"><div class="status">Subjek terdeteksi</div><div class="shutter"></div></div></div>
+<div class="phone"><div class="photo"></div>
+<div class="top"><span class="word">FRAME AI</span><span><span class="chip on">Offline</span> <span class="chip">Pengaturan</span> <span class="chip">Tutup</span></span></div>
+<div class="panel" style="left:0;right:0;bottom:0;border-radius:20px 20px 0 0">
+<div class="handle"></div>
+<div class="tabs"><div class="tab" data-t="crop">Crop</div><div class="tab on" data-t="warna">Warna</div><div class="tab" data-t="ai">AI</div><div class="tab" data-t="online">Online</div></div>
+<div id="pane"></div><div class="save">Simpan</div></div></div>
+</div>
+<h2>DIALOG &amp; PENGATURAN</h2>
+<div class="row">
+<div class="phone" style="height:320px;background:#161310;padding:26px">
+<div style="font-size:17px;font-weight:600">Real-ESRGAN general-x4v3</div>
+<p class="small" style="font-size:13px;margin-top:12px;line-height:1.7">Upscale AI • 4,9 MB<br>BSD-3-Clause • skillsafe-ai/realesr-general-x4v3</p>
+<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:36px"><span class="chip">Batal</span><span class="chip on">Unduh 4,9 MB</span></div></div>
+<div class="phone" style="height:320px;background:#161310;padding:26px">
+<div style="font-size:17px;font-weight:600">Pengaturan</div>
+<div class="chips" style="justify-content:flex-start;margin-top:16px"><span class="chip on">Offline</span><span class="chip">Online</span></div>
+<div class="lbl">CLOUDFLARE</div>
+<div class="card" style="display:block"><div style="display:flex;justify-content:space-between"><span style="font-size:13px">Kuota hari ini</span><b style="font-size:13px">82%</b></div><div class="bar"><i></i></div></div>
+<div class="lbl">MODEL</div>
+<div class="card"><span><b style="font-size:13px">LaMa</b><div class="small">208,0 MB • Apache-2.0</div></span><span class="act">Unduh</span></div>
+</div></div>
+<script>
+var panes={
+crop:'<div class="lbl">RASIO</div><div class="chips" style="justify-content:flex-start;margin-top:10px"><span class="chip on">4:5</span><span class="chip">1:1</span><span class="chip">3:4</span><span class="chip">16:9</span><span class="chip">Subjek</span></div><div class="lbl">PLATFORM</div><div class="chips" style="justify-content:flex-start;margin-top:10px"><span class="chip on">Bebas</span><span class="chip">TikTok</span><span class="chip">Reels</span></div><p class="small" style="margin-top:12px">Skor 87 • 92%</p>',
+warna:'<div class="lbl">PRESET</div><div class="grid"><div class="tile sel">Natural</div><div class="tile">Cinematic</div><div class="tile">Vivid</div><div class="tile">Mono</div></div><div class="lbl">INTENSITAS</div><div class="bar" style="margin-top:12px"><i style="width:70%"></i></div>',
+ai:'<div class="lbl">DI PERANGKAT</div><div class="card"><span><b style="font-size:14px">Upscale</b></span><span class="small">AI</span><span class="act">Jalankan</span></div><div class="card"><span><b style="font-size:14px">Hapus pengganggu</b></span><span class="small">OpenCV</span><span class="act">Jalankan</span></div><div class="lbl">MODEL</div><div class="card sel"><span><b style="font-size:13px">Real-ESRGAN</b><div class="small" style="color:#8FB573">Terpasang</div></span><span class="act">Siap</span></div>',
+online:'<div class="chips" style="justify-content:flex-start;margin-top:14px"><span class="chip">Offline</span><span class="chip on">Online</span></div><div class="card" style="display:block"><div style="display:flex;justify-content:space-between"><span class="small" style="letter-spacing:2px">KUOTA</span><b style="font-size:13px">82%</b></div><div class="bar"><i></i></div><p class="small">±74 edit • reset 00:00 UTC</p></div><div class="grid"><div class="tile">Perbagus</div><div class="tile">Upscale</div><div class="tile">Hapus objek</div><div class="tile">Langit</div></div>'};
+var pane=document.getElementById('pane');
+function show(k){pane.innerHTML=panes[k];document.querySelectorAll('.tab').forEach(function(t){var on=t.dataset.t===k;t.classList.toggle('on',on);t.innerHTML=(on?'<i></i>':'')+t.textContent;});}
+document.querySelectorAll('.tab').forEach(function(t){t.onclick=function(){show(t.dataset.t)};});
+show('warna');
+</script></body></html>
