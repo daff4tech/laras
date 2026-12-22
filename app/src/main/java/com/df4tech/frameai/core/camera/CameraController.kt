@@ -1,0 +1,222 @@
+package com.df4tech.frameai.core.camera
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.util.Size
+import android.view.Surface
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import java.util.concurrent.Executors
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+
+class CameraController(private val context: Context) {
+    private var camera: Camera? = null
+    private var preview: Preview? = null
+    private var analysis: ImageAnalysis? = null
+    private var imageCapture: ImageCapture? = null
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    var lensFacing: Int = CameraSelector.LENS_FACING_BACK; private set
+    var flashOn: Boolean = false; private set
+    @Volatile private var targetRotation: Int = Surface.ROTATION_0
+
+    fun bind(owner: LifecycleOwner, previewView: PreviewView, analyzer: ImageAnalysis.Analyzer,
+             onError: (String) -> Unit) {
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener({
+            try {
+                val provider = future.get()
+                // Never unbind the running camera for a lens that does not exist
+                // (e.g. no front camera): check first, fall back to the other lens.
+                var selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+                if (!provider.hasCamera(selector)) {
+                    val other = if (lensFacing == CameraSelector.LENS_FACING_BACK)
+                        CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                    val otherSelector = CameraSelector.Builder().requireLensFacing(other).build()
+                    if (provider.hasCamera(otherSelector)) {
+                        lensFacing = other
+                        selector = otherSelector
+                    } else {
+                        onError("Kamera yang dipilih tidak tersedia di perangkat ini")
+                        return@addListener
+                    }
+                }
+                preview = Preview.Builder().setTargetRotation(targetRotation).build()
+                    .also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                analysis = ImageAnalysis.Builder()
+                    .setTargetResolution(Size(640, 480))
+                    .setTargetRotation(targetRotation)
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                    .build().also { it.setAnalyzer(analysisExecutor, analyzer) }
+                imageCapture = ImageCapture.Builder()
+                    .setTargetRotation(targetRotation)
+                    // Minimize latency: full-res JPEG without extra processing passes;
+                    // composition/enhance happens afterwards in the editor anyway.
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .setJpegQuality(92)
+                    .setFlashMode(if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
+                    .build()
+                provider.unbindAll()
+                camera = provider.bindToLifecycle(owner, selector, preview, analysis, imageCapture)
+                // Flash preference may come from the other lens; if this lens has
+                // no flash unit, capture must not request FLASH_MODE_ON.
+                if (flashOn && !hasFlashUnit()) {
+                    imageCapture?.flashMode = ImageCapture.FLASH_MODE_OFF
+                }
+            } catch (t: Throwable) { onError("Kamera tidak tersedia: ${t.message}") }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    fun toggleLens(owner: LifecycleOwner, previewView: PreviewView, analyzer: ImageAnalysis.Analyzer,
+                   onError: (String) -> Unit) {
+        lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
+            CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+        bind(owner, previewView, analyzer, onError)
+    }
+
+    /** Rotation changes are handled by the activity (configChanges), so the
+     *  use cases must be told explicitly or preview/analysis/capture rotate wrong. */
+    fun setTargetRotation(rotation: Int) {
+        targetRotation = rotation
+        try {
+            preview?.targetRotation = rotation
+            analysis?.targetRotation = rotation
+            imageCapture?.targetRotation = rotation
+        } catch (_: Throwable) {}
+    }
+
+    fun hasFlashUnit(): Boolean = try {
+        camera?.cameraInfo?.hasFlashUnit() ?: false
+    } catch (_: Throwable) { false }
+
+    /** Returns true when the requested flash state is actually in effect. */
+    fun setFlash(on: Boolean): Boolean {
+        flashOn = on
+        val effective = !on || hasFlashUnit()
+        imageCapture?.flashMode =
+            if (on && effective) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+        try { camera?.cameraControl?.enableTorch(false) } catch (_: Throwable) {}
+        return effective
+    }
+
+    fun tapFocus(previewView: PreviewView, x: Float, y: Float) {
+        try {
+            val factory = previewView.meteringPointFactory
+            val point = factory.createPoint(x, y)
+            val action = androidx.camera.core.FocusMeteringAction.Builder(point).build()
+            camera?.cameraControl?.startFocusAndMetering(action)
+        } catch (_: Throwable) {}
+    }
+
+    suspend fun capture(): Uri? = withTimeoutOrNull(20_000) {
+        suspendCancellableCoroutine { cont ->
+            val capture = imageCapture ?: run { cont.resume(null); return@suspendCancellableCoroutine }
+            val name = "FRAMEAI_${System.currentTimeMillis()}.jpg"
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/FRAME AI")
+            }
+            val options = ImageCapture.OutputFileOptions.Builder(
+                context.contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values).build()
+            capture.takePicture(options, ContextCompat.getMainExecutor(context),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                        if (cont.isActive) cont.resume(output.savedUri)
+                    }
+                    override fun onError(exception: ImageCaptureException) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                })
+        }
+    }
+}
+
+object FrameConverter {
+    /**
+     * Pack YUV_420_888 planes into NV21 respecting row/pixel strides.
+     * NV21 = Y plane followed by interleaved V,U pairs. Ignoring strides or
+     * concatenating whole U/V buffers produces garbled chroma (and skewed
+     * luma when rows are padded), which is what most devices would feed us.
+     * Pure function so it is unit-testable on the JVM.
+     */
+    fun packNv21(
+        y: ByteArray, u: ByteArray, v: ByteArray,
+        width: Int, height: Int,
+        yRowStride: Int, yPixelStride: Int,
+        uRowStride: Int, uPixelStride: Int,
+        vRowStride: Int, vPixelStride: Int,
+    ): ByteArray {
+        val chromaW = (width + 1) / 2
+        val chromaH = (height + 1) / 2
+        val out = ByteArray(width * height + 2 * chromaW * chromaH)
+        var o = 0
+        for (row in 0 until height) {
+            val base = row * yRowStride
+            if (yPixelStride == 1) {
+                System.arraycopy(y, base, out, o, width); o += width
+            } else {
+                for (col in 0 until width) out[o++] = y[base + col * yPixelStride]
+            }
+        }
+        for (row in 0 until chromaH) {
+            val uBase = row * uRowStride
+            val vBase = row * vRowStride
+            for (col in 0 until chromaW) {
+                out[o++] = v[vBase + col * vPixelStride]
+                out[o++] = u[uBase + col * uPixelStride]
+            }
+        }
+        return out
+    }
+
+    /** YUV ImageProxy -> upright Bitmap (small, for features + candidate previews). */
+    fun toUprightBitmap(proxy: ImageProxy, maxDim: Int = 320): Bitmap? {
+        return try {
+            fun planeBytes(index: Int): ByteArray {
+                val buffer = proxy.planes[index].buffer.duplicate()
+                buffer.rewind()
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                return bytes
+            }
+            val yPlane = proxy.planes[0]; val uPlane = proxy.planes[1]; val vPlane = proxy.planes[2]
+            val nv21 = packNv21(
+                planeBytes(0), planeBytes(1), planeBytes(2),
+                proxy.width, proxy.height,
+                yPlane.rowStride, yPlane.pixelStride,
+                uPlane.rowStride, uPlane.pixelStride,
+                vPlane.rowStride, vPlane.pixelStride,
+            )
+            val yuv = android.graphics.YuvImage(nv21, android.graphics.ImageFormat.NV21, proxy.width, proxy.height, null)
+            val out = java.io.ByteArrayOutputStream()
+            yuv.compressToJpeg(android.graphics.Rect(0, 0, proxy.width, proxy.height), 80, out)
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(out.toByteArray(), 0, out.size()) ?: return null
+            val rot = proxy.imageInfo.rotationDegrees
+            val rotated = if (rot != 0) {
+                val m = Matrix().apply { postRotate(rot.toFloat()) }
+                Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            } else bmp
+            val scale = maxDim.toFloat() / maxOf(rotated.width, rotated.height)
+            if (scale < 1f) Bitmap.createScaledBitmap(rotated,
+                (rotated.width * scale).toInt().coerceAtLeast(1),
+                (rotated.height * scale).toInt().coerceAtLeast(1), true) else rotated
+        } catch (_: Throwable) { null }
+    }
+}
