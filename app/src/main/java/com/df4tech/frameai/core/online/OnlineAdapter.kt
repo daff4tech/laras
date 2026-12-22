@@ -81,7 +81,7 @@ object OnlineProtocol {
     /** Metadata JSON part sent alongside the multipart image. */
     fun requestMetadataJson(feature: OnlineFeature, prompt: String, model: String): String =
         "{\"feature\":\"${feature.id}\",\"prompt\":\"${jsonEscape(prompt)}\"," +
-            "\"model\":\"${jsonEscape(model)}\",\"app\":\"FRAME AI\",\"version\":\"1.3.3\"}"
+            "\"model\":\"${jsonEscape(model)}\",\"app\":\"FRAME AI\",\"version\":\"1.3.4\"}"
 
     sealed class ParsedResponse {
         data class Base64Image(val base64: String) : ParsedResponse()

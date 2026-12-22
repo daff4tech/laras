@@ -22,8 +22,8 @@ import com.df4tech.frameai.data.AiModel
 import com.df4tech.frameai.data.AppSettingsState
 import com.df4tech.frameai.data.ModelStatus
 import com.df4tech.frameai.ui.Glass
-import com.df4tech.frameai.ui.glassCard
-import com.df4tech.frameai.ui.glassChip
+import com.df4tech.frameai.ui.HairlineDivider
+import com.df4tech.frameai.ui.TextAction
 import com.df4tech.frameai.ui.glassTextFieldColors
 
 
@@ -60,8 +60,7 @@ fun SettingsDialog(
     var apiKey by remember { mutableStateOf("") }
     var clearKey by remember { mutableStateOf(false) }
     var packUrl by remember { mutableStateOf(settings.presetPackUrl) }
-    var downloadTarget by remember { mutableStateOf<AiModel?>(null) }
-    var downloadAllConfirm by remember { mutableStateOf(false) }
+    var armedDownload by remember { mutableStateOf<String?>(null) }
 
     val remaining = settings.quota.remaining(QuotaState.todayUtc())
     val used = Cloudflare.FREE_NEURONS_PER_DAY - remaining
@@ -84,7 +83,7 @@ fun SettingsDialog(
                 Text("CLOUDFLARE", color = Glass.TextMuted, fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
                 Spacer(Modifier.height(8.dp))
-                Column(Modifier.fillMaxWidth().glassCard().padding(12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(vertical = Glass.SpaceXs)) {
                     Row(Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Kuota hari ini", color = Glass.TextPrimary, fontSize = 13.sp)
@@ -95,7 +94,7 @@ fun SettingsDialog(
                     Spacer(Modifier.height(6.dp))
                     LinearProgressIndicator(
                         progress = { (used / Cloudflare.FREE_NEURONS_PER_DAY).toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                        modifier = Modifier.fillMaxWidth().height(3.dp),
                         color = if (remaining < 1000) Glass.Warning else Glass.Accent,
                         trackColor = Glass.SurfaceRaised)
                 }
@@ -131,12 +130,17 @@ fun SettingsDialog(
                 val anyDownloading = modelDownload != null
                 if (missing.isNotEmpty()) {
                     val missingBytes = missing.sumOf { it.model.sizeBytes }
-                    OutlinedButton(onClick = { downloadAllConfirm = true },
-                        enabled = !anyDownloading,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Unduh semua • " +
-                            String.format(java.util.Locale("id", "ID"), "%.1f MB", missingBytes / 1_000_000.0),
-                            color = Glass.TextPrimary, fontWeight = FontWeight.SemiBold)
+                    TextAction(
+                        if (armedDownload == "all")
+                            "Unduh " + String.format(java.util.Locale("id", "ID"),
+                                "%.1f MB", missingBytes / 1_000_000.0) + "?"
+                        else "Unduh semua • " +
+                            String.format(java.util.Locale("id", "ID"),
+                                "%.1f MB", missingBytes / 1_000_000.0),
+                        enabled = !anyDownloading) {
+                        if (armedDownload == "all") {
+                            armedDownload = null; onDownloadAllModels()
+                        } else armedDownload = "all"
                     }
                     Spacer(Modifier.height(8.dp))
                 } else if (models.isNotEmpty()) {
@@ -147,7 +151,7 @@ fun SettingsDialog(
                     val m = status.model
                     val downloading = modelDownload?.startsWith(m.id + "|") == true
                     val progress = modelDownload?.substringAfter("|")?.toFloatOrNull() ?: 0f
-                    Column(Modifier.fillMaxWidth().glassCard(status.installed).padding(12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = Glass.SpaceXs)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -167,7 +171,13 @@ fun SettingsDialog(
                                 status.installed -> TextButton(onClick = { onDeleteModel(m.id) },
                                     modifier = Modifier.heightIn(min = 48.dp)) {
                                     Text("Hapus", color = Glass.Danger) }
-                                else -> TextButton(onClick = { downloadTarget = m },
+                                armedDownload == m.id -> TextButton(onClick = {
+                                    armedDownload = null; onDownloadModel(m)
+                                }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("Unduh ${m.sizeLabel()}?",
+                                        color = Glass.Warning,
+                                        fontWeight = FontWeight.SemiBold) }
+                                else -> TextButton(onClick = { armedDownload = m.id },
                                     modifier = Modifier.heightIn(min = 48.dp)) {
                                     Text("Unduh", color = Glass.AccentSoft, fontWeight = FontWeight.SemiBold) }
                             }
@@ -175,11 +185,11 @@ fun SettingsDialog(
                         if (downloading) {
                             Spacer(Modifier.height(6.dp))
                             LinearProgressIndicator(progress = { progress },
-                                modifier = Modifier.fillMaxWidth().height(8.dp),
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
                                 color = Glass.Accent, trackColor = Glass.SurfaceRaised)
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    HairlineDivider()
                 }
 
                 // ---- Advanced (generic provider, default off) ----
@@ -210,17 +220,23 @@ fun SettingsDialog(
                     Spacer(Modifier.height(8.dp))
                     ProviderPresets.all.forEach { preset ->
                         val sel = presetId == preset.id
-                        Column(Modifier.fillMaxWidth().glassCard(sel)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .clickable {
                                 presetId = preset.id
                                 if (endpoint.isBlank() || ProviderPresets.all.any { it.endpointExample == endpoint })
                                     endpoint = preset.endpointExample
                                 if (model.isBlank()) model = preset.modelExample
-                            }.padding(10.dp)) {
-                            Text(preset.label, color = if (sel) Glass.AccentSoft else Glass.TextPrimary,
-                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }.padding(vertical = Glass.SpaceSm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(preset.label,
+                                color = if (sel) Glass.TextPrimary else Glass.TextSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = if (sel) FontWeight.SemiBold
+                                    else FontWeight.Normal)
+                            if (sel) Text("•", color = Glass.Accent, fontSize = 16.sp)
                         }
-                        Spacer(Modifier.height(6.dp))
+                        HairlineDivider()
                     }
                     OutlinedTextField(endpoint, { endpoint = it }, label = { Text("Endpoint") },
                         singleLine = true, modifier = Modifier.fillMaxWidth(), colors = glassTextFieldColors())
@@ -284,74 +300,9 @@ fun SettingsDialog(
             }
         },
     )
-
-    downloadTarget?.let { m ->
-        AlertDialog(
-            onDismissRequest = { downloadTarget = null },
-            containerColor = Glass.DialogContainer,
-            shape = RoundedCornerShape(Glass.RadiusLarge),
-            title = { Text(m.label, color = Glass.TextPrimary, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Text("${m.feature} • ${m.sizeLabel()}\n${m.license} • ${m.sourceRepo}",
-                    color = Glass.TextSecondary, fontSize = 12.sp)
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onDownloadModel(m)
-                    downloadTarget = null
-                }, modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Glass.Accent, contentColor = Glass.OnAccent)) {
-                    Text("Unduh ${m.sizeLabel()}", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { downloadTarget = null },
-                    modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Batal", color = Glass.TextPrimary)
-                }
-            },
-        )
-    }
-
-    if (downloadAllConfirm) {
-        val missing = models.filter { !it.installed }
-        val missingBytes = missing.sumOf { it.model.sizeBytes }
-        AlertDialog(
-            onDismissRequest = { downloadAllConfirm = false },
-            containerColor = Glass.DialogContainer,
-            shape = RoundedCornerShape(Glass.RadiusLarge),
-            title = { Text("Unduh semua", color = Glass.TextPrimary, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Text(missing.joinToString("\n") { "${it.model.label} • ${it.model.sizeLabel()}" } +
-                    "\nTotal " + String.format(java.util.Locale("id", "ID"), "%.1f MB", missingBytes / 1_000_000.0),
-                    color = Glass.TextSecondary, fontSize = 12.sp)
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onDownloadAllModels()
-                    downloadAllConfirm = false
-                }, modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Glass.Accent, contentColor = Glass.OnAccent)) {
-                    Text("Unduh", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { downloadAllConfirm = false },
-                    modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Batal", color = Glass.TextPrimary)
-                }
-            },
-        )
-    }
 }
 
 @Composable
 private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(Modifier.heightIn(min = 48.dp).glassChip(selected)
-        .clickable { onClick() }.padding(horizontal = 18.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center) {
-        Text(label, color = Glass.onChip(selected),
-            fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-    }
+    TextAction(label.uppercase(), selected = selected, onClick = onClick)
 }

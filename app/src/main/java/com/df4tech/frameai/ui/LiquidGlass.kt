@@ -3,20 +3,31 @@ package com.df4tech.frameai.ui
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * Bahasa visual v1.3.3 — elegan minimalis, tanpa ungu.
@@ -69,6 +80,17 @@ object Glass {
     val RadiusMedium = 14.dp
     val RadiusPill = 50.dp
 
+    // ---- Sistem spasi 4/8pt (v1.3.4, pola kamera profesional) ----
+    val SpaceXs = 4.dp
+    val SpaceSm = 8.dp
+    val SpaceMd = 16.dp
+    val SpaceLg = 24.dp
+    val SpaceXl = 32.dp
+    /** Padding tepi layar/panel: satu nilai di semua layar. */
+    val EdgePadding = 20.dp
+    /** Tinggi baris daftar satu lapis (target sentuh aman). */
+    val RowHeight = 56.dp
+
     /**
      * Kaca netral: dua netral berdekatan, alpha tinggi agar teks muted
      * tetap >= 4,5:1 di atas preview putih murni sekalipun.
@@ -97,47 +119,6 @@ object Glass {
 /** True when decorative blur is allowed (API 31+ and not battery saver). */
 val LocalGlassBlur = compositionLocalOf { Build.VERSION.SDK_INT >= 31 }
 
-@Composable
-fun GlassPanel(
-    modifier: Modifier = Modifier,
-    radius: Dp = Glass.RadiusLarge,
-    alpha: Float = 0.72f,
-    content: @Composable BoxScope.() -> Unit,
-) {
-    val shape = RoundedCornerShape(radius)
-    Box(
-        modifier
-            .clip(shape)
-            .background(Glass.panelBrush(alpha))
-            .border(1.dp, Glass.edgeBrush(), shape),
-        content = content,
-    )
-}
-
-fun Modifier.glassChip(selected: Boolean): Modifier {
-    val shape = RoundedCornerShape(Glass.RadiusPill)
-    return this
-        .clip(shape)
-        .background(Glass.chipBrush(selected))
-        .border(1.dp, if (selected) SolidColor(Glass.Accent) else Glass.edgeBrush(), shape)
-}
-
-/**
- * Kartu netral. Terpilih/terpasang: tint brass sangat tipis + border
- * aksen 1dp. Tidak terpilih: permukaan netral + hairline.
- */
-fun Modifier.glassCard(selected: Boolean = false): Modifier {
-    val shape = RoundedCornerShape(Glass.RadiusMedium)
-    return this
-        .clip(shape)
-        .background(
-            if (selected) Glass.Accent.copy(alpha = 0.10f)
-            else Glass.SurfaceRaised.copy(alpha = 0.55f))
-        .border(1.dp,
-            if (selected) SolidColor(Glass.Accent.copy(alpha = 0.75f))
-            else Glass.edgeBrush(), shape)
-}
-
 /** Outlined text fields: netral, fokus brass. */
 @Composable
 fun glassTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
@@ -151,3 +132,62 @@ fun glassTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedLabelColor = Glass.AccentSoft,
     unfocusedLabelColor = Glass.TextMuted,
 )
+
+/**
+ * Komponen satu lapis v1.3.4 — pola kamera profesional (Halide /
+ * Blackmagic / Lightroom): permukaan tunggal, pemisah hairline,
+ * label kecil kapital, aksi teks polos. Tidak ada kartu di dalam
+ * kartu, tidak ada pill di dalam pill.
+ */
+
+/** Pemisah hairline antar baris/seksi di permukaan yang sama. */
+@Composable
+fun HairlineDivider(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(1.dp).background(Glass.Hairline))
+}
+
+/** Label seksi: kapital kecil berjarak, tanpa teks penjelas. */
+@Composable
+fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = Glass.TextMuted, fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp,
+        modifier = modifier)
+}
+
+/**
+ * Aksi teks polos di tepi viewfinder/panel: tanpa latar pill,
+ * target sentuh tetap >=48dp. Terpilih = brass + garis bawah tipis;
+ * tidak terpilih = putih hangat redup. Di atas preview terang,
+ * pemanggil memberi scrim gradien di tepi layar.
+ */
+@Composable
+fun TextAction(
+    label: String,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier.heightIn(min = 48.dp)
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            label,
+            color = when {
+                !enabled -> Glass.TextMuted
+                selected -> Glass.AccentSoft
+                else -> Glass.TextPrimary
+            },
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            letterSpacing = 0.5.sp,
+        )
+        Box(
+            Modifier.padding(top = 4.dp).width(18.dp).height(2.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (selected) Glass.Accent else Color.Transparent)
+        )
+    }
+}

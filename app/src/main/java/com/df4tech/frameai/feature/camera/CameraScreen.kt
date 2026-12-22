@@ -43,8 +43,11 @@ import com.df4tech.frameai.core.advanced.AppMode
 import com.df4tech.frameai.feature.editor.EditorScreen
 import com.df4tech.frameai.feature.settings.SettingsDialog
 import com.df4tech.frameai.ui.Glass
-import com.df4tech.frameai.ui.GlassPanel
-import com.df4tech.frameai.ui.glassChip
+import com.df4tech.frameai.ui.TextAction
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import com.df4tech.frameai.ui.rememberReduceMotion
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -109,6 +112,7 @@ fun CameraScreen(vm: CameraViewModel) {
     var flash by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    var showGrid by remember { mutableStateOf(false) }
 
     fun doCapture() {
         if (capturing) return
@@ -193,6 +197,11 @@ fun CameraScreen(vm: CameraViewModel) {
         return
     }
 
+    // Viewfinder bersih (pola Halide/Moment/Pixel): preview penuh,
+    // kontrol hanya di tepi atas dan zona jempol bawah, tanpa panel
+    // kartu melayang dan tanpa dua baris chip bertumpuk di atas foto.
+    val isLandscape = configuration.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
     Box(Modifier.fillMaxSize().background(Glass.Ink)) {
         AndroidView(factory = { ctx ->
             PreviewView(ctx).apply {
@@ -208,65 +217,95 @@ fun CameraScreen(vm: CameraViewModel) {
             }
         })
 
-        // Only the single subject point — no frame, no arrows, no grid.
+        // Grid sepertiga tipis (opsional) + titik subjek: reticle halus.
         Canvas(Modifier.fillMaxSize()) {
+            if (showGrid) {
+                val line = Glass.TextPrimary.copy(alpha = 0.28f)
+                for (i in 1..2) {
+                    drawLine(line, Offset(size.width * i / 3f, 0f),
+                        Offset(size.width * i / 3f, size.height), 1.5f)
+                    drawLine(line, Offset(0f, size.height * i / 3f),
+                        Offset(size.width, size.height * i / 3f), 1.5f)
+                }
+            }
             state.primary?.let { p ->
                 val cx = size.width * p.box.centerX; val cy = size.height * p.box.centerY
-                drawCircle(Glass.Ink.copy(alpha = 0.5f), 17f, Offset(cx, cy))
-                drawCircle(Glass.Accent, 11f, Offset(cx, cy))
-                drawCircle(Glass.TextPrimary, 4.5f, Offset(cx, cy))
+                drawCircle(Glass.Accent, 16f, Offset(cx, cy),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f))
+                drawCircle(Glass.Accent, 3.5f, Offset(cx, cy))
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 40.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("FRAME AI", color = Glass.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                letterSpacing = 3.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SmallChip("Galeri") { galleryLauncher.launch("image/*") }
-                SmallChip(if (flash) "Flash •" else "Flash") {
+        // Scrim tepi atas: keterbacaan teks polos di preview terang.
+        Box(Modifier.fillMaxWidth().height(120.dp).align(Alignment.TopCenter)
+            .background(Brush.verticalGradient(
+                listOf(Glass.Ink.copy(alpha = 0.55f), Color.Transparent))))
+        // Bar atas satu lapis: merek kiri, kontrol tepi kanan (maks 3).
+        Row(Modifier.fillMaxWidth().statusBarsPadding()
+            .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceSm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("FRAME AI", color = Glass.TextPrimary, fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp, letterSpacing = 3.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceXs)) {
+                TextAction("Grid", selected = showGrid) { showGrid = !showGrid }
+                TextAction("Flash", selected = flash) {
                     val want = !flash
                     if (controller.setFlash(want)) flash = want
                     else vm.setError("Flash tidak tersedia")
                 }
-                SmallChip("Putar") {
+                TextAction("Putar") {
                     previewView?.let { controller.toggleLens(owner, it, vm.analyzer) { e -> vm.setError(e) } }
                 }
             }
         }
 
-        Row(Modifier.align(Alignment.TopCenter).padding(top = 96.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallChip("Offline", selected = settings.mode == AppMode.OFFLINE) {
-                vm.setMode(AppMode.OFFLINE)
-            }
-            SmallChip("Online", selected = settings.mode == AppMode.ONLINE) {
-                vm.setMode(AppMode.ONLINE)
-            }
-            SmallChip("Pengaturan") { showSettings = true }
-        }
-
-        GlassPanel(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 12.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        // Zona jempol bawah: status tipis, strip mode, baris jepret.
+        // Tanpa kartu: hanya scrim gradien menyatu ke tepi layar.
+        Box(Modifier.fillMaxWidth().height(if (isLandscape) 150.dp else 220.dp)
+            .align(Alignment.BottomCenter)
+            .background(Brush.verticalGradient(
+                listOf(Color.Transparent, Glass.Ink.copy(alpha = 0.72f)))))
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceMd),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(state.status, color = Glass.TextPrimary, fontSize = 13.sp,
-                letterSpacing = 1.sp)
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+            if (state.status.isNotBlank()) {
+                Text(state.status, color = Glass.TextSecondary, fontSize = 11.sp,
+                    letterSpacing = 1.5.sp)
+                Spacer(Modifier.height(Glass.SpaceXs))
+            }
+            // Strip mode teks (pola iPhone/Pixel), bukan chip pill.
+            Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceLg)) {
+                TextAction("OFFLINE", selected = settings.mode == AppMode.OFFLINE) {
+                    vm.setMode(AppMode.OFFLINE)
+                }
+                TextAction("ONLINE", selected = settings.mode == AppMode.ONLINE) {
+                    vm.setMode(AppMode.ONLINE)
+                }
+            }
+            Spacer(Modifier.height(Glass.SpaceSm))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                state.lastPhoto?.let { uri ->
+                // Kiri: galeri / edit foto terakhir (satu target).
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp))
-                        .background(Glass.SurfaceRaised)
+                        .background(Glass.SurfaceRaised.copy(alpha = 0.65f))
                         .border(1.dp, Glass.Hairline, RoundedCornerShape(10.dp))
-                        .clickable { vm.openEditor(uri) }, contentAlignment = Alignment.Center) {
-                        Text("Edit", color = Glass.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        .clickable {
+                            val uri = state.lastPhoto
+                            if (uri != null) vm.openEditor(uri)
+                            else galleryLauncher.launch("image/*")
+                        }, contentAlignment = Alignment.Center) {
+                        Text(if (state.lastPhoto != null) "Edit" else "Galeri",
+                            color = Glass.TextPrimary, fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold)
                     }
-                } ?: Spacer(Modifier.size(52.dp))
+                }
                 val shutterScale by animateFloatAsState(
                     if (capturing) 0.88f else 1f, spring(dampingRatio = 0.9f, stiffness = 420f), label = "shutter")
-                Box(Modifier.size(78.dp).scale(shutterScale).clip(CircleShape)
-                    .background(Glass.Accent)
+                // Jepret: cincin putih + inti brass (pola shutter pro).
+                Box(Modifier.size(76.dp).scale(shutterScale).clip(CircleShape)
                     .border(3.dp, Glass.TextPrimary, CircleShape)
                     .clickable(enabled = !capturing) {
                         if (Build.VERSION.SDK_INT < 29 &&
@@ -275,12 +314,16 @@ fun CameraScreen(vm: CameraViewModel) {
                             android.content.pm.PackageManager.PERMISSION_GRANTED) {
                             storageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         } else doCapture()
-                    }, contentAlignment = Alignment.Center) {
-                    if (capturing) Text("…", color = Glass.OnAccent, fontSize = 26.sp)
+                    }.padding(7.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize().clip(CircleShape).background(Glass.Accent),
+                        contentAlignment = Alignment.Center) {
+                        if (capturing) Text("…", color = Glass.OnAccent, fontSize = 24.sp)
+                    }
                 }
-                Spacer(Modifier.size(52.dp))
+                Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
+                    TextAction("Atur") { showSettings = true }
+                }
             }
-        }
         }
 
         state.error?.let { err ->
@@ -291,16 +334,6 @@ fun CameraScreen(vm: CameraViewModel) {
                 confirmButton = { TextButton(onClick = { vm.setError(null) }) {
                     Text("OK", color = Glass.AccentSoft, fontWeight = FontWeight.Bold) } })
         }
-    }
-}
-
-@Composable
-private fun SmallChip(label: String, selected: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.heightIn(min = 48.dp).glassChip(selected)
-        .clickable { onClick() }.padding(horizontal = 14.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center) {
-        Text(label, color = Glass.onChip(selected),
-            fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 

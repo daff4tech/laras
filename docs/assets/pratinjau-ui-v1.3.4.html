@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FRAME AI v1.3.4 — Pratinjau UI Kamera Profesional</title>
+<style>
+*{box-sizing:border-box;margin:0;font-family:-apple-system,'Segoe UI',Roboto,sans-serif}
+body{background:#0B0A08;color:#F5F0E6;padding:32px 20px 64px}
+h1{font-size:22px;letter-spacing:3px;font-weight:600}
+.sub{color:#B0A692;font-size:13px;margin:8px 0 28px;max-width:760px;line-height:1.6}
+h2{font-size:12px;letter-spacing:2px;color:#B0A692;margin:36px 0 14px;font-weight:600}
+.grid{display:flex;flex-wrap:wrap;gap:24px}
+.phone{width:300px;height:600px;border:1px solid rgba(245,240,230,.14);border-radius:28px;overflow:hidden;position:relative;background:#14120F;flex:none}
+.photo{position:absolute;inset:0;background:linear-gradient(160deg,#3a4a52,#7a6a4f 45%,#2c2620)}
+.scrimT{position:absolute;top:0;left:0;right:0;height:110px;background:linear-gradient(rgba(11,10,8,.55),transparent)}
+.scrimB{position:absolute;bottom:0;left:0;right:0;height:210px;background:linear-gradient(transparent,rgba(11,10,8,.72))}
+.topbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:18px 20px}
+.brand{font-size:12px;letter-spacing:3px;font-weight:600}
+.edge{display:flex;gap:18px;font-size:12px}
+.edge .on{color:#D8B878;border-bottom:2px solid #C9A15A;padding-bottom:3px}
+.gridlines{position:absolute;inset:0;background:linear-gradient(to right,transparent 33.2%,rgba(245,240,230,.28) 33.2%,rgba(245,240,230,.28) 33.5%,transparent 33.5%,transparent 66.5%,rgba(245,240,230,.28) 66.5%,rgba(245,240,230,.28) 66.8%,transparent 66.8%),linear-gradient(to bottom,transparent 33.2%,rgba(245,240,230,.28) 33.2%,rgba(245,240,230,.28) 33.5%,transparent 33.5%,transparent 66.5%,rgba(245,240,230,.28) 66.5%,rgba(245,240,230,.28) 66.8%,transparent 66.8%)}
+.reticle{position:absolute;left:52%;top:38%;width:34px;height:34px;border:2px solid #C9A15A;border-radius:50%;transform:translate(-50%,-50%)}
+.bottom{position:absolute;bottom:0;left:0;right:0;padding:16px 20px 22px;text-align:center}
+.status{font-size:10px;letter-spacing:2px;color:#DCD4C4}
+.modes{display:flex;justify-content:center;gap:36px;margin:14px 0 16px;font-size:12px;letter-spacing:1px}
+.modes .on{color:#D8B878;border-bottom:2px solid #C9A15A;padding-bottom:4px;font-weight:600}
+.shutterRow{display:flex;justify-content:space-between;align-items:center}
+.thumb{width:52px;height:52px;border:1px solid rgba(245,240,230,.2);border-radius:10px;background:rgba(31,28,22,.65);display:flex;align-items:center;justify-content:center;font-size:11px}
+.shutter{width:76px;height:76px;border:3px solid #F5F0E6;border-radius:50%;padding:7px}
+.shutter i{display:block;width:100%;height:100%;background:#C9A15A;border-radius:50%}
+.caption{width:300px;color:#B0A692;font-size:12px;line-height:1.6;margin-top:10px}
+.caption b{color:#F5F0E6}
+.editor{display:flex;flex-direction:column}
+.ehead{display:flex;justify-content:space-between;align-items:center;padding:20px 12px 10px;font-size:12px}
+.ephoto{height:250px;position:relative;background:linear-gradient(160deg,#3a4a52,#7a6a4f 55%,#2c2620)}
+.framebox{position:absolute;left:16%;right:16%;top:12%;bottom:12%;border:2px solid #C9A15A}
+.fh{position:absolute;bottom:6px;left:12px;display:flex;gap:18px;font-size:11px;letter-spacing:1px}
+.fh .on{color:#D8B878;border-bottom:2px solid #C9A15A;padding-bottom:3px}
+.panel{flex:1;background:#14120F;border-top:1px solid rgba(245,240,230,.14);padding:8px 20px 16px;display:flex;flex-direction:column}
+.handle{width:40px;height:4px;border-radius:50px;background:rgba(176,166,146,.55);margin:4px auto 10px}
+.tabs{display:flex;justify-content:space-between;font-size:12px;letter-spacing:1px;padding-bottom:10px;border-bottom:1px solid rgba(245,240,230,.14)}
+.tabs .on{color:#F5F0E6;border-bottom:2px solid #C9A15A;padding-bottom:8px;font-weight:600}
+.tabs span{color:#B0A692;padding-bottom:8px}
+.sect{font-size:10px;letter-spacing:2px;color:#B0A692;margin:16px 0 6px;font-weight:600}
+.row{display:flex;justify-content:space-between;align-items:center;min-height:48px;border-bottom:1px solid rgba(245,240,230,.14);font-size:14px;gap:8px}
+.mut{color:#B0A692;font-size:11px;letter-spacing:1px}
+.dot{width:6px;height:6px;border-radius:50%;background:#C9A15A;flex:none}
+.thumbs{display:flex;gap:10px;margin-top:8px}
+.thumbs div{flex:1;height:58px;border-radius:8px;background:linear-gradient(150deg,#54626a,#8a7550);border:1px solid rgba(245,240,230,.14)}
+.thumbs div.sel{border:2px solid #C9A15A}
+.tlabels{display:flex;gap:10px;margin-top:6px;font-size:12px}
+.tlabels span{flex:1;text-align:center;color:#DCD4C4}
+.tlabels .sel{color:#D8B878;font-weight:600}
+.textrow{display:flex;gap:20px;font-size:13px;padding:8px 0;overflow:hidden;white-space:nowrap}
+.textrow .on{color:#D8B878;border-bottom:2px solid #C9A15A;padding-bottom:3px;font-weight:600}
+.slider{height:3px;background:#1F1C16;border-radius:2px;position:relative;margin:14px 0}
+.slider i{position:absolute;left:0;top:0;bottom:0;width:65%;background:#C9A15A;border-radius:2px}
+.slider b{position:absolute;left:65%;top:50%;width:18px;height:18px;background:#C9A15A;border-radius:50%;transform:translate(-50%,-50%)}
+.save{margin-top:auto;background:#C9A15A;color:#171106;text-align:center;padding:15px;border-radius:14px;font-weight:700;font-size:15px}
+.prog{height:3px;background:#1F1C16;border-radius:2px;margin:10px 0}
+.prog i{display:block;height:100%;width:82%;background:#C9A15A;border-radius:2px}
+.field{border:1px solid rgba(245,240,230,.2);border-radius:10px;padding:14px;font-size:13px;color:#B0A692;margin-top:10px}
+table{border-collapse:collapse;max-width:860px;width:100%}
+td,th{border-bottom:1px solid rgba(245,240,230,.14);padding:10px 12px;text-align:left;font-size:13px;line-height:1.55;vertical-align:top}
+th{color:#B0A692;font-size:11px;letter-spacing:2px}
+ul{max-width:860px;line-height:1.75;font-size:13.5px;color:#DCD4C4;padding-left:20px}
+a{color:#D8B878}
+</style></head><body>
+<h1>FRAME AI v1.3.4</h1>
+<p class="sub">Redesign mengikuti pola UI kamera profesional: viewfinder bersih, kontrol di tepi dan zona jempol, satu permukaan panel tanpa kartu di dalam kartu, tab teks garis bawah, baris hairline. Arang hangat + brass, nol ungu, teks pendek.</p>
+
+<h2>VIEWFINDER — HALIDE / MOMENT / PIXEL</h2>
+<div class="grid">
+<div><div class="phone"><div class="photo"></div><div class="gridlines"></div><div class="reticle"></div>
+<div class="scrimT"></div><div class="scrimB"></div>
+<div class="topbar"><span class="brand">FRAME AI</span><span class="edge"><span class="on">Grid</span><span>Flash</span><span>Putar</span></span></div>
+<div class="bottom"><div class="status">SUBJEK TERDETEKSI</div>
+<div class="modes"><span class="on">OFFLINE</span><span>ONLINE</span></div>
+<div class="shutterRow"><div class="thumb">Galeri</div><div class="shutter"><i></i></div><div style="width:52px;font-size:12px">Atur</div></div></div>
+</div><p class="caption"><b>Satu bar atas, satu zona jempol.</b> Dihilangkan: dua baris chip pill bertumpuk dan panel kartu melayang. Grid sepertiga opsional, reticle subjek halus.</p></div>
+</div>
+
+<h2>DASHBOARD EDITOR — LIGHTROOM / VSCO</h2>
+<div class="grid">
+<div><div class="phone editor">
+<div class="ehead"><span>‹ Kembali</span><span class="brand">FRAME AI</span><span>Atur</span></div>
+<div class="ephoto"><div class="framebox"></div><div class="fh"><span class="on">FRAME</span><span>HASIL</span></div></div>
+<div class="panel"><div class="handle"></div>
+<div class="tabs"><span class="on">CROP</span><span>WARNA</span><span>AI</span><span>ONLINE</span></div>
+<div class="thumbs"><div class="sel"></div><div></div><div></div></div>
+<div class="tlabels"><span class="sel">Seimbang 92 ★</span><span>Sinematik 88</span><span>Minimalis 85</span></div>
+<div class="sect">RASIO</div>
+<div class="textrow"><span class="on">4:5</span><span>1:1</span><span>3:4</span><span>16:9</span><span>Subjek</span></div>
+<div class="sect">PLATFORM</div>
+<div class="textrow"><span class="on">Tanpa</span><span>TikTok</span><span>Reels</span><span>Shorts</span><span>Feed</span></div>
+<div class="save">Simpan</div></div></div>
+<p class="caption"><b>Tab Crop.</b> Thumbnail tanpa kartu, rasio/platform deretan teks. Dihilangkan kartu kandidat, chip pill, chip melayang di foto, pill SESUDAH.</p></div>
+
+<div><div class="phone editor">
+<div class="ehead"><span>‹ Kembali</span><span class="brand">FRAME AI</span><span>Atur</span></div>
+<div class="ephoto"></div>
+<div class="panel"><div class="handle"></div>
+<div class="tabs"><span>CROP</span><span class="on">WARNA</span><span>AI</span><span>ONLINE</span></div>
+<div class="sect">PRESET</div>
+<div class="row"><span>Natural</span><span class="dot"></span></div>
+<div class="row"><span>Cinematic</span><span></span></div>
+<div class="row"><span>Vivid</span><span></span></div>
+<div class="row"><span>Mono</span><span></span></div>
+<div class="row" style="border:none"><span class="sect" style="margin:0">INTENSITAS</span><span style="color:#D8B878;font-weight:600">65%</span></div>
+<div class="slider"><i></i><b></b></div>
+<div class="save">Simpan</div></div></div>
+<p class="caption"><b>Tab Warna.</b> Preset daftar baris hairline ala Lightroom, bukan grid kartu.</p></div>
+
+<div><div class="phone editor">
+<div class="ehead"><span>‹ Kembali</span><span class="brand">FRAME AI</span><span>Atur</span></div>
+<div class="ephoto"></div>
+<div class="panel"><div class="handle"></div>
+<div class="tabs"><span>CROP</span><span>WARNA</span><span class="on">AI</span><span>ONLINE</span></div>
+<div class="sect">DI PERANGKAT</div>
+<div class="row"><span>Upscale</span><span class="mut">AI</span><span class="mut">›</span></div>
+<div class="row"><span>Hapus pengganggu</span><span class="mut">OPENCV</span><span class="mut">›</span></div>
+<div class="row"><span>Denoise</span><span class="mut">OPENCV</span><span class="mut">›</span></div>
+<div class="sect">MODEL</div>
+<div class="row"><span>Real-ESRGAN<br><small style="color:#8FB573">Terpasang</small></span><span style="color:#8FB573;font-weight:600">Siap</span></div>
+<div class="row"><span>LaMa<br><small class="mut">208,0 MB</small></span><span style="color:#D8B878;font-weight:600">Unduh</span></div>
+<div class="save">Simpan</div></div></div>
+<p class="caption"><b>Tab AI.</b> Aksi dan model baris hairline satu permukaan, tanpa kartu di dalam sheet.</p></div>
+
+<div><div class="phone editor">
+<div class="ehead"><span>‹ Kembali</span><span class="brand">FRAME AI</span><span>Atur</span></div>
+<div class="ephoto"></div>
+<div class="panel"><div class="handle"></div>
+<div class="tabs"><span>CROP</span><span>WARNA</span><span>AI</span><span class="on">ONLINE</span></div>
+<div class="textrow"><span>OFFLINE</span><span class="on">ONLINE</span></div>
+<div class="row" style="border:none;min-height:36px"><span class="sect" style="margin:0">KUOTA</span><span>82%</span></div>
+<div class="prog"><i></i></div>
+<div class="field">Instruksi</div>
+<div class="row"><span>Edit AI</span><span class="mut">›</span></div>
+<div class="row"><span>Hapus objek</span><span class="mut">›</span></div>
+<div class="row"><span>Perluas kanvas</span><span class="mut">›</span></div>
+<div class="save">Simpan</div></div></div>
+<p class="caption"><b>Tab Online.</b> Kuota polos tanpa kartu, fitur daftar baris.</p></div>
+</div>
+
+<h2>PENGATURAN — TANPA DIALOG DI ATAS DIALOG</h2>
+<div class="grid">
+<div><div class="phone editor"><div class="panel" style="padding-top:24px">
+<div style="font-size:17px;font-weight:600;margin-bottom:14px">Pengaturan</div>
+<div class="textrow"><span class="on">OFFLINE</span><span>ONLINE</span></div>
+<div class="sect">CLOUDFLARE</div>
+<div class="row" style="border:none;min-height:36px"><span>Kuota hari ini</span><span>82%</span></div>
+<div class="prog"><i></i></div>
+<div class="field">Account ID</div>
+<div class="field">API token • tersimpan</div>
+<div class="sect">MODEL</div>
+<div class="row"><span>Real-ESRGAN<br><small style="color:#8FB573">Terpasang • BSD-3-Clause</small></span><span style="color:#D97762">Hapus</span></div>
+<div class="row"><span>LaMa<br><small class="mut">208,0 MB • Apache-2.0</small></span><span style="color:#D9A441;font-weight:600">Unduh 208,0 MB?</span></div>
+<div class="row"><span>DDColor-tiny<br><small class="mut">122,8 MB • Apache-2.0</small></span><span style="color:#D8B878;font-weight:600">Unduh</span></div>
+<div class="save">Simpan</div></div></div>
+<p class="caption"><b>Konfirmasi unduh sebaris</b> dua ketuk, menggantikan dialog di atas dialog. Kartu kuota/model/provider jadi baris hairline.</p></div>
+</div>
+
+<h2>REFERENSI YANG DIBACA &amp; POLA YANG DIADOPSI</h2>
+<table>
+<tr><th>Aplikasi</th><th>Pola diadopsi</th><th>Sumber</th></tr>
+<tr><td>Halide</td><td>Viewfinder bebas clutter, kompleksitas disembunyikan, tipografi kamera</td><td><a href="https://halide.cam/">halide.cam</a> · <a href="https://blakecrosley.com/guides/design/halide">analisis</a></td></tr>
+<tr><td>Blackmagic Camera</td><td>Grid/level alat monitoring tipis, HUD bisa disembunyikan</td><td><a href="https://www.blackmagicdesign.com/products/blackmagiccamera">blackmagicdesign.com</a></td></tr>
+<tr><td>Leica FOTOS</td><td>Monokrom, satu aksen hemat, restraint</td><td><a href="https://www.core77.com/posts/80782/Leicas-FOTOS-App-When-Iconic-Industrial-Design-Heritage-Meets-The-Mobile-Age">core77.com</a></td></tr>
+<tr><td>Moment</td><td>Layout konsisten, kontrol di plate bawah, Zen Mode</td><td><a href="https://www.shopmoment.com/blogs/journal/moment-pro-camera-ii-walkthrough">shopmoment.com</a></td></tr>
+<tr><td>Lightroom Mobile</td><td>Panel bawah per niat, daftar vertikal</td><td><a href="https://pixelbubble.com/posts/lightroom-mobile-got-a-makeover-heres-what-actually-changed-and-how-to-use-it/">pixelbubble.com</a></td></tr>
+<tr><td>VSCO</td><td>Kanvas datar tanpa kartu, label kapital berjarak</td><td><a href="https://www.vsco.co/learn/getting-started-vsco">vsco.co</a></td></tr>
+<tr><td>Pixel Camera</td><td>Kontrol dekat jempol, quick control tepi terbatas</td><td><a href="https://support.google.com/pixelcamera/answer/2838995?hl=en">support.google.com</a></td></tr>
+<tr><td>Kamera iPhone</td><td>Strip mode teks zona jempol, grid/level overlay</td><td><a href="https://support.apple.com/guide/iphone/set-up-your-shot-iph3dc593597/26/ios/26">support.apple.com</a></td></tr>
+</table>
+
+<h2>TUMPUKAN YANG DIHILANGKAN</h2>
+<ul>
+<li>Viewfinder: dua baris chip pill bertumpuk → satu bar atas teks + strip mode zona jempol.</li>
+<li>Viewfinder: panel kartu melayang → scrim gradien menyatu tepi.</li>
+<li>Editor: header 3 chip → bar ramping Kembali / merek / Atur.</li>
+<li>Foto: kartu membulat + chip melayang + pill SESUDAH → full-bleed, teks FRAME/HASIL tepi bawah.</li>
+<li>Panel: pill di dalam pill → tab teks garis bawah brass.</li>
+<li>Semua tab: kartu di dalam sheet → baris hairline; glassCard/glassChip/GlassPanel dihapus dari kode.</li>
+<li>Pengaturan: kartu dalam dialog + dialog di atas dialog → baris hairline + konfirmasi sebaris.</li>
+<li>Spacing acak → token 4/8/16/24/32dp, tepi 20dp, baris 56dp.</li>
+</ul>
+<p class="sub" style="margin-top:24px">Mock pratinjau, bukan tangkapan layar perangkat. Belum teruji di HP fisik.</p>
+</body></html>

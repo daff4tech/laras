@@ -1,6 +1,6 @@
 # FRAME AI
 
-![Version](https://img.shields.io/badge/version-1.3.3-C9A15A)
+![Version](https://img.shields.io/badge/version-1.3.4-C9A15A)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-14120F)
 ![Architecture](https://img.shields.io/badge/arch-arm64--v8a-14120F)
@@ -12,7 +12,7 @@ API, tanpa iklan, tanpa akun FRAME AI.
 
 Antarmuka elegan minimalis (arang hangat + satu aksen brass), satu
 dashboard pemrosesan bertab **Crop | Warna | AI | Online**, teks
-seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.3.3.html`](docs/assets/pratinjau-ui-v1.3.3.html).
+seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.3.4.html`](docs/assets/pratinjau-ui-v1.3.4.html).
 
 ## Fitur
 
@@ -97,9 +97,9 @@ build debug memakai debug keystore bawaan Android Studio/Gradle.
 
 ## Status jujur
 
-- v1.3.3 lulus 41/41 unit test dan build terverifikasi, tetapi
+- v1.3.4 lulus 43/43 unit test dan build terverifikasi, tetapi
   **belum teruji di HP fisik** oleh pengembang; penilaian akhir di
-  perangkat pengguna. Lihat [`docs/TEST-REPORT-v1.3.3.md`](docs/TEST-REPORT-v1.3.3.md).
+  perangkat pengguna. Lihat [`docs/TEST-REPORT-v1.3.4.md`](docs/TEST-REPORT-v1.3.4.md).
 - Inferensi LaMa/DDColor/SCUNet/NAFNet menyusul per fitur.
 - Cloudflare live menunggu token gratis pengguna.
 

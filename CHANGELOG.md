@@ -2,6 +2,50 @@
 
 Semua perubahan penting FRAME AI, terbaru di atas.
 
+## FRAME AI v1.3.4 (code10) — 2026-12-22
+
+UI kamera profesional, tumpukan dihilangkan. Logika fitur, warna foto,
+model, unduhan satu klik, dan online gratis tidak berubah dari v1.3.3.
+
+## Referensi
+Halide, Blackmagic Camera, Leica FOTOS, Moment, Lightroom Mobile,
+VSCO, Pixel Camera, kamera iPhone (sumber di pratinjau + test report).
+
+## Viewfinder
+- Dua baris chip pill bertumpuk (Galeri/Flash/Putar +
+  Offline/Online/Pengaturan) → satu bar atas teks polos
+  (merek · Grid/Flash/Putar) + strip mode OFFLINE/ONLINE teks di
+  zona jempol, pola iPhone/Pixel.
+- Panel kartu kaca melayang → scrim gradien menyatu tepi layar.
+- Grid sepertiga opsional (toggle Grid), reticle subjek cincin halus.
+- Jepret cincin putih + inti brass; kiri Galeri/Edit, kanan Atur.
+- Scrim tepi atas/bawah untuk keterbacaan di preview terang;
+  status bar + navigation bar insets dihormati.
+
+## Editor
+- Header 3 chip → bar ramping ‹ Kembali / FRAME AI / Atur.
+- Foto full-bleed tanpa kartu membulat; FRAME/HASIL teks tepi bawah;
+  label SEBELUM hanya saat menahan; pill SESUDAH dihapus.
+- Panel satu permukaan datar + hairline atas; tab teks garis bawah
+  brass (pill di dalam pill dihapus).
+- Crop: thumbnail gaya tanpa kartu, rasio/platform deretan teks.
+- Warna: preset daftar baris hairline (grid kartu dihapus).
+- AI: aksi + model baris hairline; Online: kuota polos, fitur baris.
+- Tombol Simpan radius 14, tetap selalu terlihat.
+
+## Pengaturan
+- Kartu kuota/model/provider → baris hairline.
+- Dialog unduh di atas dialog dihapus: konfirmasi sebaris dua ketuk
+  ("Unduh" → "Unduh 208,0 MB?"), sama seperti tab AI.
+
+## Sistem
+- Token spasi 4/8/16/24/32dp, padding tepi 20dp, baris 56dp.
+- Komponen glassCard/glassChip/GlassPanel dihapus dari kode agar
+  kartu-dalam-kartu tidak bisa kembali diam-diam.
+- Nol ungu tetap (test), aksen brass hemat, teks tetap pendek.
+- Keystore sama, install menimpa v1.3.3. Unit test 43/43.
+- Belum teruji di HP fisik.
+
 ## FRAME AI v1.3.3 (code9) — 2026-12-22
 
 UI elegan minimalis, tanpa ungu, teks penjelas dipangkas. Logika fitur,

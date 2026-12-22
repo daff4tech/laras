@@ -64,8 +64,9 @@ import com.df4tech.frameai.feature.camera.CameraViewModel
 import com.df4tech.frameai.feature.camera.EditorUiState
 import com.df4tech.frameai.feature.settings.SettingsDialog
 import com.df4tech.frameai.ui.Glass
-import com.df4tech.frameai.ui.glassCard
-import com.df4tech.frameai.ui.glassChip
+import com.df4tech.frameai.ui.HairlineDivider
+import com.df4tech.frameai.ui.SectionLabel
+import com.df4tech.frameai.ui.TextAction
 import com.df4tech.frameai.ui.glassTextFieldColors
 import com.df4tech.frameai.ui.rememberReduceMotion
 
@@ -141,17 +142,17 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Glass.Ink)) {
         val maxH = maxHeight
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 28.dp),
+            // Bar atas ramping satu lapis (pola Lightroom/VSCO):
+            // kembali kiri, merek tengah, pengaturan kanan. Mode tidak
+            // diduplikasi di sini — ia hidup di strip kamera + tab Online.
+            Row(Modifier.fillMaxWidth()
+                .padding(horizontal = Glass.SpaceSm, vertical = Glass.SpaceLg),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
+                TextAction("‹ Kembali") { vm.closeEditor() }
                 Text("FRAME AI", color = Glass.TextPrimary,
-                    fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 3.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip(if (settings.mode == AppMode.ONLINE) "Online" else "Offline",
-                        selected = true) { selectTab(DashTab.ONLINE) }
-                    Chip("Pengaturan") { showSettings = true }
-                    Chip("Tutup") { vm.closeEditor() }
-                }
+                    fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = 3.sp)
+                TextAction("Atur") { showSettings = true }
             }
 
             if (e.loading) {
@@ -175,15 +176,14 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
             }
 
             // ---- Foto di tengah: frame crop ATAU hasil (hold-to-compare) ----
-            Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp)
+            Box(Modifier.fillMaxWidth().weight(1f)
                 .onSizeChanged { imageBox = it },
                 contentAlignment = Alignment.Center) {
                 if (showResult) {
                     val shown = if (comparing) e.originalCropBitmap
                         else (e.onlineResult ?: e.previewBitmap)
-                    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
-                        .background(Glass.SurfaceDeep)
-                        .border(1.dp, Glass.edgeBrush(), RoundedCornerShape(14.dp))
+                    Box(Modifier.fillMaxSize()
+                        .background(Glass.Ink)
                         .pointerInput(Unit) {
                             detectTapGestures(onPress = {
                                 comparing = true
@@ -201,13 +201,11 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                                     contentScale = ContentScale.Fit)
                             }
                         } else CircularProgressIndicator(color = Glass.Accent)
-                        Text(if (comparing) "SEBELUM" else "SESUDAH",
+                        if (comparing) Text("SEBELUM",
                             color = Glass.TextPrimary, fontSize = 10.sp, letterSpacing = 2.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(Glass.Ink.copy(alpha = 0.6f))
-                                .padding(horizontal = 12.dp, vertical = 5.dp))
+                            modifier = Modifier.align(Alignment.TopStart)
+                                .padding(Glass.EdgePadding))
                     }
                 } else {
                     val imgAspect = source.width.toFloat() / source.height
@@ -291,22 +289,20 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                         }
                     })
                     if (e.pickSubjectMode) {
-                        Text("Ketuk subjeknya", color = Glass.OnAccent,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp)
-                                .clip(RoundedCornerShape(50)).background(Glass.Accent)
-                                .padding(horizontal = 16.dp, vertical = 8.dp))
+                        Text("KETUK SUBJEK", color = Glass.AccentSoft,
+                            fontWeight = FontWeight.SemiBold, fontSize = 11.sp,
+                            letterSpacing = 2.sp,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                                .padding(top = Glass.SpaceMd))
                     }
                 }
-                // Saklar Frame/Hasil selalu di pojok foto.
-                Row(Modifier.align(Alignment.TopEnd).padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Chip("Frame", selected = !showResult) {
-                        showResult = false
-                    }
-                    Chip("Hasil", selected = showResult) {
-                        showResult = true
-                    }
+                // Frame/Hasil: teks polos di tepi bawah foto, bukan
+                // chip melayang di atas subjek.
+                Row(Modifier.align(Alignment.BottomStart)
+                    .padding(horizontal = Glass.SpaceSm),
+                    horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
+                    TextAction("FRAME", selected = !showResult) { showResult = false }
+                    TextAction("HASIL", selected = showResult) { showResult = true }
                 }
             }
 
@@ -323,11 +319,9 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
             val tokenMissing = Cloudflare.guard(settings.cfAccountId, settings.hasCfToken) != null &&
                 !(settings.advancedProviderEnabled && settings.provider.configured)
             Column(Modifier.fillMaxWidth().height(panelHeight)
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(Glass.panelBrush(0.72f))
-                .border(1.dp, Glass.edgeBrush(),
-                    RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .padding(horizontal = 16.dp)) {
+                .background(Glass.SurfaceDeep)
+                .padding(horizontal = Glass.EdgePadding)) {
+                HairlineDivider()
                 // Handle: seret naik/turun atau ketuk untuk ganti tingkat.
                 var dragAccum by remember { mutableFloatStateOf(0f) }
                 Box(Modifier.fillMaxWidth().heightIn(min = 36.dp)
@@ -348,41 +342,24 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                         .clip(RoundedCornerShape(50))
                         .background(Glass.TextMuted.copy(alpha = 0.55f)))
                 }
-                // Tab segmen: Crop | Warna | AI | Online (+ titik perhatian).
-                Row(Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(Glass.RadiusPill))
-                    .background(Glass.SurfaceDeep.copy(alpha = 0.72f))
-                    .border(1.dp, Glass.Hairline, RoundedCornerShape(Glass.RadiusPill))
-                    .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Tab teks polos garis bawah brass (pola Lightroom):
+                // tanpa wadah pill, tanpa pill di dalam pill.
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
                     DashTab.entries.forEach { t ->
-                        val sel = tab == t
-                        val bg by animateColorAsState(
-                            if (sel) Glass.SurfaceRaised else Color.Transparent,
-                            tween(if (reduceMotion) 0 else 220), label = "tab")
-                        Box(Modifier.weight(1f).heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(Glass.RadiusPill))
-                            .background(bg)
-                            .clickable { selectTab(t) }
-                            .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center) {
-                            Row(verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (sel) Box(Modifier.size(5.dp).clip(CircleShape)
-                                    .background(Glass.Accent))
-                                Text(t.label,
-                                    color = if (sel) Glass.TextPrimary else Glass.TextMuted,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (sel) FontWeight.SemiBold
-                                        else FontWeight.Normal)
-                                if ((t == DashTab.AI && missingModels > 0) ||
-                                    (t == DashTab.ONLINE && tokenMissing))
-                                    Box(Modifier.size(5.dp).clip(CircleShape)
-                                        .background(Glass.Warning))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextAction(t.label.uppercase(), selected = tab == t) {
+                                selectTab(t)
                             }
+                            if ((t == DashTab.AI && missingModels > 0) ||
+                                (t == DashTab.ONLINE && tokenMissing))
+                                Box(Modifier.size(5.dp).clip(CircleShape)
+                                    .background(Glass.Warning))
                         }
                     }
                 }
+                HairlineDivider()
                 // Isi tab (scroll sendiri; panel ciut menyembunyikannya).
                 if (panelLevel > 0) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -416,7 +393,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                 }
                 if (e.saved == null) {
                     Box(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(Glass.RadiusMedium))
                         .background(Glass.Accent)
                         .clickable(enabled = !e.saving) { saveWithPermission() }
                         .padding(horizontal = 20.dp, vertical = 13.dp),
@@ -482,13 +459,15 @@ private fun CropTab(vm: CameraViewModel, e: EditorUiState,
             val cardScale by animateFloatAsState(if (isSel) 1.03f else 1f,
                 spring(stiffness = 500f), label = "cand")
             Column(Modifier.weight(1f).scale(cardScale)
-                .glassCard(isSel)
-                .clickable { vm.selectStyle(style) }.padding(6.dp),
+                .clickable { vm.selectStyle(style) }.padding(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 if (thumb != null) {
                     Image(thumb.asImageBitmap(), contentDescription = style.labelId,
                         modifier = Modifier.fillMaxWidth().height(64.dp)
-                            .clip(RoundedCornerShape(8.dp)),
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(if (isSel) 2.dp else 1.dp,
+                                if (isSel) Glass.Accent else Glass.Hairline,
+                                RoundedCornerShape(8.dp)),
                         contentScale = ContentScale.Crop)
                 } else {
                     Box(Modifier.fillMaxWidth().height(64.dp)
@@ -546,24 +525,24 @@ private fun CropTab(vm: CameraViewModel, e: EditorUiState,
 private fun WarnaTab(vm: CameraViewModel, e: EditorUiState,
                      customPresets: List<com.df4tech.frameai.core.advanced.CustomPreset>) {
     SectionLabel("PRESET")
-    Spacer(Modifier.height(6.dp))
-    for (rowStart in EnhancePreset.entries.indices step 2) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            EnhancePreset.entries.subList(rowStart,
-                minOf(rowStart + 2, EnhancePreset.entries.size)).forEach { preset ->
-                val sel = e.customPresetName == null && e.preset == preset
-                Box(Modifier.weight(1f).heightIn(min = 56.dp)
-                    .glassCard(sel)
-                    .clickable { vm.selectPreset(preset) }.padding(12.dp),
-                    contentAlignment = Alignment.CenterStart) {
-                    Text(preset.label,
-                        color = if (sel) Glass.AccentSoft else Glass.TextPrimary,
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
+    Spacer(Modifier.height(Glass.SpaceXs))
+    EnhancePreset.entries.forEach { preset ->
+        val sel = e.customPresetName == null && e.preset == preset
+        Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
+            .clickable { vm.selectPreset(preset) }
+            .padding(vertical = Glass.SpaceSm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(preset.label,
+                color = if (sel) Glass.TextPrimary else Glass.TextSecondary,
+                fontSize = 15.sp,
+                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+            if (sel) Box(Modifier.size(6.dp).clip(CircleShape)
+                .background(Glass.Accent))
         }
-        Spacer(Modifier.height(8.dp))
+        HairlineDivider()
     }
+    Spacer(Modifier.height(Glass.SpaceSm))
     if (customPresets.isNotEmpty()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -606,20 +585,18 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
     )
     actions.forEach { (kind, label, status) ->
         val busy = e.onlineBusy == kind
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .glassCard(busy)
+        Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
             .clickable(enabled = e.onlineBusy == null) { vm.runOfflineFeature(kind) }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(vertical = Glass.SpaceSm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(if (busy) "Memproses…" else label, color = Glass.TextPrimary,
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f))
             Text(status, color = Glass.TextMuted, fontSize = 11.sp, letterSpacing = 1.sp)
-            Text("Jalankan", color = Glass.AccentSoft, fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold)
+            Text("›", color = Glass.TextMuted, fontSize = 18.sp)
         }
-        Spacer(Modifier.height(8.dp))
+        HairlineDivider()
     }
     if (e.onlineResult != null) {
         Chip("Buang hasil") { vm.clearOnlineResult() }
@@ -632,7 +609,7 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
         val m = status.model
         val downloading = modelDownload?.startsWith(m.id + "|") == true
         val progress = modelDownload?.substringAfter("|")?.toFloatOrNull() ?: 0f
-        Column(Modifier.fillMaxWidth().glassCard(status.installed).padding(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(vertical = Glass.SpaceXs)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -670,11 +647,11 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
             if (downloading) {
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(progress = { progress },
-                    modifier = Modifier.fillMaxWidth().height(8.dp),
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
                     color = Glass.Accent, trackColor = Glass.SurfaceRaised)
             }
         }
-        Spacer(Modifier.height(8.dp))
+        HairlineDivider()
     }
     val missing = models.filter { !it.installed }
     if (missing.isNotEmpty()) {
@@ -707,7 +684,7 @@ private fun OnlineTab(vm: CameraViewModel, e: EditorUiState,
     }
     val remaining = settings.quota.remaining(QuotaState.todayUtc())
     val used = Cloudflare.FREE_NEURONS_PER_DAY - remaining
-    Column(Modifier.fillMaxWidth().glassCard().padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = Glass.SpaceXs)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("KUOTA", color = Glass.TextMuted, fontSize = 11.sp, letterSpacing = 2.sp)
             Text("${(remaining / Cloudflare.FREE_NEURONS_PER_DAY * 100).toInt()}%",
@@ -716,7 +693,7 @@ private fun OnlineTab(vm: CameraViewModel, e: EditorUiState,
         Spacer(Modifier.height(6.dp))
         LinearProgressIndicator(
             progress = { (used / Cloudflare.FREE_NEURONS_PER_DAY).toFloat().coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth().height(8.dp),
+            modifier = Modifier.fillMaxWidth().height(3.dp),
             color = if (remaining < 1000) Glass.Warning else Glass.Accent,
             trackColor = Glass.SurfaceRaised)
         Text("±${(remaining / 110).toInt()} edit • reset 00:00 UTC",
@@ -736,32 +713,28 @@ private fun OnlineTab(vm: CameraViewModel, e: EditorUiState,
         singleLine = true, modifier = Modifier.fillMaxWidth(),
         colors = glassTextFieldColors())
     Spacer(Modifier.height(8.dp))
-    val features = OnlineFeature.entries
-    for (rowStart in features.indices step 2) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            features.subList(rowStart, minOf(rowStart + 2, features.size)).forEach { feature ->
-                Box(Modifier.weight(1f).heightIn(min = 52.dp)
-                    .glassCard(e.onlineBusy == feature.label)
-                    .clickable(enabled = e.onlineBusy == null) {
-                        vm.runOnlineFeature(feature, prompt)
-                    }.padding(horizontal = 10.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center) {
-                    val pulse = if (e.onlineBusy == feature.label && !reduceMotion) {
-                        val tr = rememberInfiniteTransition(label = "busy")
-                        tr.animateFloat(0.45f, 1f, infiniteRepeatable(
-                            tween(650), RepeatMode.Reverse), label = "pulse").value
-                    } else 1f
-                    Text(if (e.onlineBusy == feature.label) "Memproses…"
-                        else feature.label,
-                        modifier = Modifier.alpha(pulse),
-                        color = Glass.TextPrimary, fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold)
-                }
-            }
-            if (features.size - rowStart == 1) Spacer(Modifier.weight(1f))
+    OnlineFeature.entries.forEach { feature ->
+        val busy = e.onlineBusy == feature.label
+        Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
+            .clickable(enabled = e.onlineBusy == null) {
+                vm.runOnlineFeature(feature, prompt)
+            }.padding(vertical = Glass.SpaceSm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            val pulse = if (busy && !reduceMotion) {
+                val tr = rememberInfiniteTransition(label = "busy")
+                tr.animateFloat(0.45f, 1f, infiniteRepeatable(
+                    tween(650), RepeatMode.Reverse), label = "pulse").value
+            } else 1f
+            Text(if (busy) "Memproses…" else feature.label,
+                modifier = Modifier.alpha(pulse),
+                color = Glass.TextPrimary, fontSize = 15.sp,
+                fontWeight = FontWeight.Normal)
+            Text("›", color = Glass.TextMuted, fontSize = 18.sp)
         }
-        Spacer(Modifier.height(8.dp))
+        HairlineDivider()
     }
+    Spacer(Modifier.height(Glass.SpaceSm))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Chip("Generate") { vm.runGenerate(prompt) }
         if (e.onlineResult != null)
@@ -769,19 +742,8 @@ private fun OnlineTab(vm: CameraViewModel, e: EditorUiState,
     }
 }
 
+/** Aksi teks polos (pengganti chip pill v1.3.3). */
 @Composable
 private fun Chip(label: String, selected: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.heightIn(min = 48.dp).glassChip(selected)
-        .clickable { onClick() }.padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center) {
-        Text(label, color = Glass.onChip(selected),
-            fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-/** Label seksi kecil: huruf kapital berjarak, tanpa teks penjelas. */
-@Composable
-private fun SectionLabel(text: String) {
-    Text(text, color = Glass.TextMuted, fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+    TextAction(label, selected = selected, onClick = onClick)
 }
