@@ -131,7 +131,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 TextAction("‹ Kembali") { vm.closeEditor() }
-                Text("FRAME AI", color = Glass.TextPrimary,
+                Text("LARAS", color = Glass.TextPrimary,
                     fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = 3.sp)
                 // v1.5.1: dialog pengaturan lama dihapus; model
                 // dikelola di tab AI dan layar Pengaturan navigasi.

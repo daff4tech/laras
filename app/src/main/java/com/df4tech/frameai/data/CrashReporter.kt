@@ -18,7 +18,7 @@ object CrashReporter {
                     @Suppress("DEPRECATION")
                     ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
                 } catch (_: Throwable) { "?" }
-                file(ctx).writeText("FRAME AI $version Android ${Build.VERSION.RELEASE} (${Build.MODEL})\n$sw")
+                file(ctx).writeText("LARAS $version Android ${Build.VERSION.RELEASE} (${Build.MODEL})\n$sw")
             } catch (_: Throwable) {}
             prev?.uncaughtException(thread, e)
         }

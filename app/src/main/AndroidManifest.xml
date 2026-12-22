@@ -16,7 +16,7 @@
         android:maxSdkVersion="32" />
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
     <application
-        android:label="FRAME AI"
+        android:label="LARAS"
         android:icon="@drawable/ic_launcher"
         android:theme="@style/Theme.FrameAI"
         android:allowBackup="true">

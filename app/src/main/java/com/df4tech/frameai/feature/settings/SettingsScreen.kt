@@ -58,7 +58,7 @@ fun SettingsScreen(
         Text("Pengaturan", color = Glass.TextPrimary, fontSize = 22.sp,
             fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(Glass.SpaceXs))
-        Text("FRAME AI $version • DF4TECH", color = Glass.TextMuted, fontSize = 12.sp)
+        Text("LARAS $version • DF4TECH", color = Glass.TextMuted, fontSize = 12.sp)
         Spacer(Modifier.height(Glass.SpaceLg))
 
         SectionLabel("PRIVASI")

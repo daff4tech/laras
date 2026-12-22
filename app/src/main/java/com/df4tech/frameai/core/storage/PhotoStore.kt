@@ -15,12 +15,12 @@ import java.io.FileOutputStream
 data class SavedPhoto(val uri: Uri, val width: Int, val height: Int, val bytes: Long)
 
 /**
- * Public-gallery storage: results land in Pictures/FRAME AI via MediaStore
+ * Public-gallery storage: results land in Pictures/LARAS (legacy Pictures/FRAME AI untouched) via MediaStore
  * (never only in an app-private folder), originals are never overwritten,
  * and every saved file is validated by re-opening it.
  */
 object PhotoStore {
-    const val ALBUM = "Pictures/FRAME AI"
+    const val ALBUM = "Pictures/LARAS"
 
     /** Decode [uri] upright (EXIF honoured), long edge capped at [maxDim]. Null on failure. */
     fun loadBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap? {
@@ -93,7 +93,7 @@ object PhotoStore {
      */
     fun saveJpeg(context: Context, bitmap: Bitmap, description: String): SavedPhoto? {
         val resolver = context.contentResolver
-        val name = "FRAMEAI_${System.currentTimeMillis()}_crop.jpg"
+        val name = "LARAS_${System.currentTimeMillis()}_crop.jpg"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
@@ -135,7 +135,7 @@ object PhotoStore {
             @Suppress("DEPRECATION")
             val dir = File(
                 android.os.Environment.getExternalStoragePublicDirectory(
-                    android.os.Environment.DIRECTORY_PICTURES), "FRAME AI")
+                    android.os.Environment.DIRECTORY_PICTURES), "LARAS")
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, name)
             FileOutputStream(file).use { out ->

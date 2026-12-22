@@ -127,11 +127,11 @@ class CameraController(private val context: Context) {
     suspend fun capture(): Uri? = withTimeoutOrNull(20_000) {
         suspendCancellableCoroutine { cont ->
             val capture = imageCapture ?: run { cont.resume(null); return@suspendCancellableCoroutine }
-            val name = "FRAMEAI_${System.currentTimeMillis()}.jpg"
+            val name = "LARAS_${System.currentTimeMillis()}.jpg"
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/FRAME AI")
+                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/LARAS")
             }
             val options = ImageCapture.OutputFileOptions.Builder(
                 context.contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values).build()

@@ -72,14 +72,15 @@ fun AboutScreen() {
                 contentScale = ContentScale.Crop,
             )
             Spacer(Modifier.height(Glass.SpaceMd))
-            Text("FRAME AI", color = Glass.TextPrimary, fontSize = 26.sp,
+            Text("LARAS", color = Glass.TextPrimary, fontSize = 26.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
             Spacer(Modifier.height(Glass.SpaceXs))
             Text("Versi $version • DF4TECH", color = Glass.AccentSoft, fontSize = 13.sp)
             Spacer(Modifier.height(Glass.SpaceMd))
             Text(
                 "Asisten fotografi AI yang bekerja sepenuhnya di perangkatmu. " +
-                    "Jepret atau pilih foto, FRAME AI menyarankan crop terbaik, " +
+                    "LARAS (sebelumnya FRAME AI) - dari selaras: komposisi dan warna " +
+                "diseimbangkan AI. Jepret atau pilih foto, LARAS menyarankan crop terbaik, " +
                     "menghidupkan warna, dan menjalankan AI lokal — upscale, " +
                     "hapus objek, denoise, deblur, colorize — tanpa cloud.",
                 color = Glass.TextSecondary, fontSize = 14.sp,

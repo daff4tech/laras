@@ -1,4 +1,6 @@
-# FRAME AI
+# LARAS
+
+> Sebelumnya FRAME AI — nama kini LARAS, dari "selaras": komposisi dan warna diseimbangkan AI. Repositori ini dipertahankan dari masa Frame; riwayat, release, dan CI tidak dibuat ulang.
 
 ![Version](https://img.shields.io/badge/version-1.5.1-C9A15A)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
@@ -39,7 +41,7 @@ pemrosesan bertab **Crop | Warna | AI**, teks seperlunya. Pratinjau UI: [`docs/a
   NAFNet deblur, DDColor colorize.
 - **Tentang** — pengenalan aplikasi & developer DF4TECH dengan logo
   dan banner resmi, dari Pengaturan.
-- Hasil disimpan sebagai JPEG terpisah ke `Pictures/FRAME AI`;
+- Hasil disimpan sebagai JPEG terpisah ke `Pictures/LARAS`;
   foto asli tidak pernah diubah.
 
 ## Model lokal
@@ -121,7 +123,7 @@ sebelum membuka PR.
 
 ## Kredit & lisensi
 
-FRAME AI berlisensi [MIT](LICENSE) — Copyright (c) 2026 DF4TECH.
+LARAS berlisensi [MIT](LICENSE) — Copyright (c) 2026 DF4TECH.
 Silakan gunakan, ubah, dan distribusikan sesuai ketentuan lisensi tersebut.
 
 Model dan library pihak ketiga tetap milik pemiliknya masing-masing:

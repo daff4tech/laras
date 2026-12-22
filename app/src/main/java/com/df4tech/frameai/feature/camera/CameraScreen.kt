@@ -134,7 +134,7 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
             .padding(start = 32.dp, end = 32.dp, top = 32.dp,
                 bottom = 32.dp + Glass.NavContentClearance),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("FRAME AI", color = Glass.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+            Text("LARAS", color = Glass.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             Text("Crop & perbagus otomatis.",
                 color = Glass.TextSecondary, fontSize = 15.sp)
@@ -213,7 +213,7 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
             .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceSm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Text("FRAME AI", color = Glass.TextPrimary, fontWeight = FontWeight.SemiBold,
+            Text("LARAS", color = Glass.TextPrimary, fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp, letterSpacing = 3.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceXs)) {
                 TextAction("Grid", selected = showGrid) { showGrid = !showGrid }
@@ -275,7 +275,7 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
         state.error?.let { err ->
             AlertDialog(onDismissRequest = { vm.setError(null) },
                 containerColor = Glass.DialogContainer,
-                title = { Text("FRAME AI", color = Glass.TextPrimary) },
+                title = { Text("LARAS", color = Glass.TextPrimary) },
                 text = { Text(err, color = Glass.TextSecondary) },
                 confirmButton = { TextButton(onClick = { vm.setError(null) }) {
                     Text("OK", color = Glass.AccentSoft, fontWeight = FontWeight.Bold) } })

@@ -1,6 +1,16 @@
-# FRAME AI v1.5.1 (code13) — 2026-12-22
+# LARAS v1.5.1 (code13) — 2026-12-22
 
 Perbaikan UI tertimpa dari screenshot perangkat (Infinix NOTE 50X).
+
+## Nama baru: LARAS (sebelumnya FRAME AI)
+Aplikasi berganti nama menjadi LARAS — dari "selaras": komposisi dan
+warna diseimbangkan AI. Package tetap com.df4tech.frameai dan
+keystore sama, jadi install menimpa versi lama dan model terunduh
+serta preferensi tidak hilang. Hasil baru disimpan ke Pictures/LARAS;
+folder lama Pictures/FRAME AI tidak dihapus/dipindah dan albumnya
+tetap terbaca di galeri. Ikon launcher baru: huruf L + reticle
+selaras arang-brass. Repositori lama dipertahankan (riwayat, release,
+CI utuh) dan namanya diubah menjadi Laras dengan catatan dulunya Frame.
 
 ## Akar masalah
 Toolbar navigasi kaca v1.5.0 melayang di atas semua layar, tetapi

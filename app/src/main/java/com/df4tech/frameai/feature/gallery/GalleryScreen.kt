@@ -116,7 +116,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Galeri perangkat asli FRAME AI v1.5.0.
+ * Galeri perangkat asli LARAS v1.5.0.
  *
  * - Segmen Terbaru | Album | Favorit, grid thumbnail, cari, urut,
  *   multi-select (tekan lama), bagikan, hapus & favorit lewat dialog

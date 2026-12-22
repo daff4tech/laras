@@ -774,7 +774,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             val cand = e.selected
-            val description = "FRAME AI " + (if (e.aiResult != null) "AI " else "") +
+            val description = "LARAS " + (if (e.aiResult != null) "AI " else "") +
                 "crop ${e.aspect.label} gaya ${e.selectedStyle.labelId} preset " +
                 e.preset.label +
                 (cand?.let { " skor ${it.score.toInt()}/100" } ?: "") +
