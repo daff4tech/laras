@@ -13,8 +13,9 @@ API, tanpa iklan, tanpa akun, tanpa upload foto. Jaringan hanya dipakai
 untuk mengunduh model AI satu klik.
 
 Antarmuka Hybrid Premium Liquid Glass (arang hangat + satu aksen
-brass), navigasi **Kamera | Galeri | Pengaturan**, satu dashboard
-pemrosesan bertab **Crop | Warna | AI**, teks seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.5.0.html`](docs/assets/pratinjau-ui-v1.5.0.html).
+brass), navigasi **Kamera | Galeri** dengan Dynamic Island di atas (Pengaturan dari titik tiga, panel dua tahap seperempat lalu setengah layar — tidak pernah fullscreen), satu dashboard
+pemrosesan bertab **Crop | Warna | AI** dengan pil liquid glass yang
+meluncur beranimasi saat berganti tool, teks seperlunya.
 
 ## Fitur
 - **Crop AI** — deteksi subjek on-device (ML Kit + OpenCV), 3 kandidat
@@ -28,7 +29,7 @@ pemrosesan bertab **Crop | Warna | AI**, teks seperlunya. Pratinjau UI: [`docs/a
 - **Warna + AI Color Intelligence** — mode Manual | AI; AI menganalisis
   eksposur, white balance, kontras, clipping, saturasi, dan kulit di
   perangkat lalu merekomendasikan penyesuaian (tidak memaksa, manual
-  tetap utuh). Enhance terukur: enhance terukur dari statistik foto: vibrance selektif
+  tetap utuh). Enhance terukur dari statistik foto: vibrance selektif
   (kulit dilindungi), kurva kontras S, white balance parsial, preset
   Natural / Cinematic / Vivid / Mono, slider intensitas,
   tekan-tahan untuk banding sebelum/sesudah.
@@ -39,6 +40,18 @@ pemrosesan bertab **Crop | Warna | AI**, teks seperlunya. Pratinjau UI: [`docs/a
   Kelima model menjalankan inferensi AI sungguhan di perangkat:
   Real-ESRGAN upscale, LaMa hapus objek (coret manual), SCUNet denoise,
   NAFNet deblur, DDColor colorize.
+- **Adaptif cahaya-rendah** — minim cahaya terdeteksi otomatis (tanpa
+  mode Malam manual); jepret menumpuk 3/5/7 frame selaras untuk
+  menekan noise sambil menjaga tekstur, dengan fallback jujur ke
+  frame tertajam bila goyang/gagal.
+- **Detail setara kamera bawaan** — jepret kualitas maksimum,
+  JPEG 97, slider Detail di tab Warna, AI bekerja dari crop
+  resolusi penuh; karakter warna LARAS dipertahankan.
+- **Horizon assist + water level** — garis horizon mengikuti kemiringan
+  perangkat dan berubah warna saat benar-benar level, tabung water
+  level vertikal simetris di tepi kiri-kanan viewfinder, pratinjau
+  yang lebih mulus, dan stabilisasi goyangan tampilan; semuanya bisa
+  dimatikan di Pengaturan > Kamera.
 - **Tentang** — pengenalan aplikasi & developer DF4TECH dengan logo
   dan banner resmi, dari Pengaturan.
 - Hasil disimpan sebagai JPEG terpisah ke `Pictures/LARAS`;
@@ -97,8 +110,10 @@ build debug memakai debug keystore bawaan Android Studio/Gradle.
 ## Status jujur
 
 - **Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB, Android 16). Belum diuji di perangkat lain.**
-- v1.4.0 lulus 50/50 unit test dan build terverifikasi. Lihat
-  [`docs/TEST-REPORT-v1.4.0.md`](docs/TEST-REPORT-v1.4.0.md).
+- v1.5.9 lulus 156/156 unit test, build terverifikasi, dan CI hijau;
+  fitur terbarunya (pil liquid glass, horizon assist + water level,
+  stabilisasi viewfinder, perbaikan cache sesi editor) belum teruji
+  di HP fisik — vonis akhir di perangkat pengguna.
 - Spesifikasi minimum di atas adalah estimasi; perangkat selain
   Infinix NOTE 50X 5G belum diuji, jadi kecepatan inferensi dan
   pengalaman di perangkat lain bisa berbeda.
@@ -123,7 +138,7 @@ sebelum membuka PR.
 
 ## Kredit & lisensi
 
-FRAME AI berlisensi [MIT](LICENSE) — Copyright (c) 2026 DF4TECH.
+LARAS berlisensi [MIT](LICENSE) — Copyright (c) 2026 DF4TECH.
 Silakan gunakan, ubah, dan distribusikan sesuai ketentuan lisensi tersebut.
 
 Model dan library pihak ketiga tetap milik pemiliknya masing-masing:
