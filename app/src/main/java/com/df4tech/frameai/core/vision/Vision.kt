@@ -73,9 +73,10 @@ class ObjectDetectionEngine {
         } } ?: emptyList()
     }
 
-    /** Still-photo detection for the editor (single-image mode, bundled model). */
-    suspend fun detectBitmap(bitmap: Bitmap): List<DetectedSubject> {
-        val det = try {
+    // Fase 1 audit: client single-image dipakai ulang, bukan dibuat
+    // dan ditutup pada setiap pembukaan editor.
+    private val stillDetector by lazy {
+        try {
             ObjectDetection.getClient(
                 ObjectDetectorOptions.Builder()
                     .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
@@ -83,7 +84,12 @@ class ObjectDetectionEngine {
                     .enableClassification()
                     .build()
             )
-        } catch (_: Throwable) { null } ?: return emptyList()
+        } catch (_: Throwable) { null }
+    }
+
+    /** Still-photo detection for the editor (single-image mode, bundled model). */
+    suspend fun detectBitmap(bitmap: Bitmap): List<DetectedSubject> {
+        val det = stillDetector ?: return emptyList()
         return try {
             withTimeoutOrNull(15_000) { suspendCancellableCoroutine { cont ->
                 det.process(InputImage.fromBitmap(bitmap, 0))
@@ -106,10 +112,13 @@ class ObjectDetectionEngine {
                     }
                     .addOnFailureListener { if (cont.isActive) cont.resume(emptyList()) }
             } } ?: emptyList()
-        } finally { try { det.close() } catch (_: Throwable) {} }
+        } catch (_: Throwable) { emptyList() }
     }
 
-    fun close() { try { detector?.close() } catch (_: Throwable) {} }
+    fun close() {
+        try { detector?.close() } catch (_: Throwable) {}
+        try { stillDetector?.close() } catch (_: Throwable) {}
+    }
 }
 
 /** Temporal stabilization: exponential smoothing matched by tracking id / proximity. */

@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.sp
 import com.df4tech.frameai.data.AiModel
 import com.df4tech.frameai.data.CrashReporter
 import com.df4tech.frameai.data.ModelStatus
+import com.df4tech.frameai.core.perf.PerfMode
+import com.df4tech.frameai.core.perf.PerfTier
 import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.SectionLabel
@@ -49,6 +51,10 @@ fun SettingsScreen(
     onHorizonAssist: (Boolean) -> Unit = {},
     previewStabilize: Boolean = true,
     onPreviewStabilize: (Boolean) -> Unit = {},
+    perfMode: PerfMode = PerfMode.OTOMATIS,
+    onPerfMode: (PerfMode) -> Unit = {},
+    detectedTier: PerfTier = PerfTier.TINGGI,
+    effectiveTier: PerfTier = PerfTier.TINGGI,
     /** v1.5.6: null = semua (lama); non-null = isi subkategori panel. */
     category: SettingsCategory? = null,
 ) {
@@ -211,6 +217,43 @@ fun SettingsScreen(
                     uncheckedTrackColor = Glass.SurfaceRaised))
         }
 
+        // v1.5.10 profil performa adaptif.
+        Column(Modifier.fillMaxWidth().padding(vertical = Glass.SpaceSm)) {
+            Text("Profil performa", color = Glass.TextPrimary,
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("Terdeteksi: " + when (detectedTier) {
+                    PerfTier.RINGAN -> "Ringan"
+                    PerfTier.STANDAR -> "Standar"
+                    PerfTier.TINGGI -> "Tinggi" } +
+                " · aktif: " + when (effectiveTier) {
+                    PerfTier.RINGAN -> "Ringan"
+                    PerfTier.STANDAR -> "Standar"
+                    PerfTier.TINGGI -> "Tinggi" },
+                color = Glass.TextMuted, fontSize = 12.sp)
+            Spacer(Modifier.height(Glass.SpaceSm))
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(PerfMode.OTOMATIS to "Otomatis",
+                    PerfMode.RINGAN to "Ringan",
+                    PerfMode.STANDAR to "Standar").forEach { (mode, label) ->
+                    val active = perfMode == mode
+                    Box(Modifier.weight(1f).heightIn(min = 44.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background(if (active) Glass.Accent
+                            else Glass.SurfaceRaised)
+                        .clickable { onPerfMode(mode) },
+                        contentAlignment = Alignment.Center) {
+                        Text(label, fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) Glass.OnAccent
+                                else Glass.TextSecondary)
+                    }
+                }
+            }
+            Text("Ringan: pratinjau, editor, galeri, dan AI lebih hemat " +
+                "untuk RAM kecil. Fitur tidak dikunci.",
+                color = Glass.TextMuted, fontSize = 12.sp)
+        }
         Spacer(Modifier.height(Glass.SpaceLg))
         }
         if (category == null || category == SettingsCategory.GAYA) {

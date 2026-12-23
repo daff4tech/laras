@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.df4tech.frameai.core.advanced.LearningLogic
+import com.df4tech.frameai.core.perf.PerfMode
+import com.df4tech.frameai.core.perf.PerformanceLogic
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -22,6 +24,8 @@ data class AppSettingsState(
     val horizonAssist: Boolean = true,
     /** v1.5.8 stabilisasi goyangan pratinjau (default aktif). */
     val previewStabilize: Boolean = true,
+    /** v1.5.10 profil performa: Otomatis/Ringan/Standar. */
+    val perfMode: PerfMode = PerfMode.OTOMATIS,
 )
 
 /**
@@ -36,13 +40,15 @@ class AppSettings(private val context: Context) {
     private val kAdaptive = booleanPreferencesKey("adaptive_low_light")
     private val kHorizon = booleanPreferencesKey("horizon_assist")
     private val kStabilize = booleanPreferencesKey("preview_stabilize")
+    private val kPerfMode = stringPreferencesKey("perf_mode")
 
     val state: Flow<AppSettingsState> = context.dataStore.data.map { p ->
         AppSettingsState(
             learningCounts = LearningLogic.parse(p[kLearning]),
             adaptiveLowLight = p[kAdaptive] ?: true,
             horizonAssist = p[kHorizon] ?: true,
-            previewStabilize = p[kStabilize] ?: true)
+            previewStabilize = p[kStabilize] ?: true,
+            perfMode = PerformanceLogic.parseMode(p[kPerfMode]))
     }
 
     suspend fun current(): AppSettingsState = state.first()
@@ -94,6 +100,9 @@ class AppSettings(private val context: Context) {
 
     suspend fun setPreviewStabilize(on: Boolean) =
         context.dataStore.edit { it[kStabilize] = on }
+
+    suspend fun setPerfMode(mode: PerfMode) =
+        context.dataStore.edit { it[kPerfMode] = mode.name }
 
     suspend fun resetLearning() = context.dataStore.edit { it[kLearning] = "" }
 

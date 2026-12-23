@@ -50,8 +50,9 @@ object OnnxModels {
     /** Long-side cap for denoise/deblur/colorize working copies. */
     const val MAX_WORK_LONG = 2048
 
-    private fun sessionOptions() = OrtSession.SessionOptions().apply {
-        setIntraOpNumThreads(THREADS)
+    private fun sessionOptions(threads: Int = THREADS) =
+        OrtSession.SessionOptions().apply {
+        setIntraOpNumThreads(threads.coerceIn(1, 8))
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
     }
 
@@ -98,6 +99,8 @@ object OnnxModels {
     private fun runTiledRgb(
         modelFile: File, source: Bitmap, multiple: Int, fixedTile: Boolean,
         isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
+        threads: Int = THREADS, tileSize: Int = TILE,
+        overlap: Int = OVERLAP,
     ): Outcome {
         if (!modelFile.exists()) return Outcome(null, "Model belum terunduh")
         if (source.width < 8 || source.height < 8) return Outcome(null, "Foto terlalu kecil")
@@ -108,9 +111,9 @@ object OnnxModels {
             source.getPixels(pixels, 0, w, 0, 0, w, h)
             val acc = FloatArray(w * h * 3)
             val wgt = FloatArray(w * h)
-            val tiles = AiMath.tilePlan(w, h, TILE, OVERLAP)
+            val tiles = AiMath.tilePlan(w, h, if (fixedTile) TILE else tileSize, overlap)
             if (tiles.isEmpty()) return Outcome(null, "Foto terlalu kecil")
-            env.createSession(modelFile.absolutePath, sessionOptions()).use { session ->
+            env.createSession(modelFile.absolutePath, sessionOptions(threads)).use { session ->
                 val inputName = session.inputNames.firstOrNull()
                     ?: return Outcome(null, "Model tidak valid")
                 val inType = inputInfo(session, inputName)?.type
@@ -151,12 +154,12 @@ object OnnxModels {
                                 val oy = if (oh == ph) y
                                     else min(oh - 1, (y.toFloat() / th * oh).toInt())
                                 val wy = AiMath.edgeWeight(
-                                    y, th, tile.top == 0, tile.bottom >= h, OVERLAP)
+                                    y, th, tile.top == 0, tile.bottom >= h, overlap)
                                 for (x in 0 until tw) {
                                     val ox = if (ow == pw) x
                                         else min(ow - 1, (x.toFloat() / tw * ow).toInt())
                                     val wgtPx = wy * AiMath.edgeWeight(
-                                        x, tw, tile.left == 0, tile.right >= w, OVERLAP)
+                                        x, tw, tile.left == 0, tile.right >= w, overlap)
                                     val gi = (tile.top + y) * w + (tile.left + x)
                                     val oi = oy * ow + ox
                                     acc[gi * 3] += plane[oi] * scale * wgtPx
@@ -190,15 +193,18 @@ object OnnxModels {
     fun denoise(
         modelFile: File, source: Bitmap,
         isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
+        threads: Int = THREADS, tileSize: Int = TILE,
+        overlap: Int = OVERLAP,
     ): Outcome = runTiledRgb(modelFile, source, multiple = 64, fixedTile = false,
-        isCancelled, onProgress)
+        isCancelled, onProgress, threads, tileSize, overlap)
 
     /** NAFNet deblur: measured fixed-512 graph, exact 512 tiles. */
     fun deblur(
         modelFile: File, source: Bitmap,
         isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
+        threads: Int = THREADS,
     ): Outcome = runTiledRgb(modelFile, source, multiple = 16, fixedTile = true,
-        isCancelled, onProgress)
+        isCancelled, onProgress, threads)
 
     /**
      * DDColor-tiny colorize: gray RGB 512x512 in, CIE Lab a/b out.
@@ -208,6 +214,7 @@ object OnnxModels {
     fun colorize(
         modelFile: File, source: Bitmap,
         isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
+        threads: Int = THREADS,
     ): Outcome {
         if (!modelFile.exists()) return Outcome(null, "Model belum terunduh")
         if (source.width < 8 || source.height < 8) return Outcome(null, "Foto terlalu kecil")
@@ -227,7 +234,7 @@ object OnnxModels {
             }
             var aPlane: FloatArray? = null
             var bPlane: FloatArray? = null
-            env.createSession(modelFile.absolutePath, sessionOptions()).use { session ->
+            env.createSession(modelFile.absolutePath, sessionOptions(threads)).use { session ->
                 val inputName = session.inputNames.firstOrNull()
                     ?: return Outcome(null, "Model tidak valid")
                 val inType = inputInfo(session, inputName)?.type
@@ -279,7 +286,8 @@ object OnnxModels {
      */
     fun erase(
         modelFile: File, source: Bitmap, mask: FloatArray,
-        isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
+        isCancelled: () -> Boolean, threads: Int = THREADS,
+        onProgress: (Float) -> Unit,
     ): Outcome {
         if (!modelFile.exists()) return Outcome(null, "Model belum terunduh")
         val w = source.width; val h = source.height
@@ -301,7 +309,7 @@ object OnnxModels {
                 cropMask[y * cw + x] = mask[gi]
             }
             var filledCrop: IntArray? = null
-            env.createSession(modelFile.absolutePath, sessionOptions()).use { session ->
+            env.createSession(modelFile.absolutePath, sessionOptions(threads)).use { session ->
                 // Pick input roles by channel count from the graph itself:
                 // 3-channel = image, 1-channel = mask; name is a tiebreak.
                 val names = session.inputNames.toList()

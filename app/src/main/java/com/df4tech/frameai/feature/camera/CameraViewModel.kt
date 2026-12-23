@@ -26,7 +26,12 @@ import com.df4tech.frameai.data.AppSettings
 import com.df4tech.frameai.data.AiModel
 import com.df4tech.frameai.data.AppSettingsState
 import com.df4tech.frameai.data.ModelManager
+import com.df4tech.frameai.data.DevicePerformance
 import com.df4tech.frameai.data.ModelStatus
+import com.df4tech.frameai.core.perf.PerfMode
+import com.df4tech.frameai.core.perf.PerfTier
+import com.df4tech.frameai.core.perf.PerformanceLogic
+import com.df4tech.frameai.core.perf.PerformanceProfile
 import com.df4tech.frameai.domain.*
 import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.CancellationException
@@ -120,10 +125,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     val settingsStore = AppSettings(app)
     private val _settings = MutableStateFlow(AppSettingsState())
     val settings: StateFlow<AppSettingsState> = _settings
+    /** v1.5.10 profil terdeteksi sekali + profil efektif pilihan user. */
+    private val detectedProfile: PerformanceProfile =
+        DevicePerformance.detect(app)
+    private val _profile = MutableStateFlow(detectedProfile)
+    val profile: StateFlow<PerformanceProfile> = _profile
+    val detectedTier: PerfTier get() = detectedProfile.tier
     @Volatile private var thermalPolicy = ThermalPolicy(1200, 200, true)
     // Preview/result cache: key = sesi+uri+crop+preset+bucket parameter.
     // Tanpa sesi/uri, foto baru mengambil bitmap hasil foto sebelumnya.
-    private val previewCache = android.util.LruCache<String, Bitmap>(12)
+    // Fase 1 audit: cache dibatasi byte, bukan jumlah entri — 12 bitmap
+    // pratinjau 1200px bisa ~68 MB. Batas = entri profil x 3 MB.
+    private val previewCache = object :
+        android.util.LruCache<String, Bitmap>(12 * 3072) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            maxOf(1, value.byteCount / 1024)
+    }
     val modelManager = ModelManager(app)
     private val _models = MutableStateFlow<List<ModelStatus>>(emptyList())
     val models: StateFlow<List<ModelStatus>> = _models
@@ -221,17 +238,21 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val previewGeneration = java.util.concurrent.atomic.AtomicInteger(0)
 
     init {
-        // OpenCV init + settings load in parallel; neither blocks first frame.
-        viewModelScope.launch(Dispatchers.Default) {
-            val ok = OpenCvInit.init()
-            _state.update { it.copy(openCvReady = ok) }
-        }
+        // Fase 1 audit: OpenCV TIDAK dimuat saat startup. Dimuat lazy
+        // saat editor/capture pertama membutuhkannya (openEditor dan
+        // jalur stack sudah memanggil OpenCvInit.init()).
         viewModelScope.launch(Dispatchers.Default) {
             // v1.4.0: wipe settings/keys left by the removed cloud features.
             try { settingsStore.migrateLegacy() } catch (_: Throwable) {}
         }
         viewModelScope.launch {
-            settingsStore.state.collect { _settings.value = it }
+            settingsStore.state.collect {
+                _settings.value = it
+                _profile.value = PerformanceLogic.resolve(
+                    it.perfMode, detectedProfile)
+                previewCache.trimToSize(
+                    _profile.value.editorPreviewCacheEntries * 3072)
+            }
         }
         refreshThermal()
         refreshModels()
@@ -283,6 +304,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setPerfMode(mode: PerfMode) {
+        // Terapkan seketika; DataStore mengingatnya untuk sesi berikut.
+        _profile.value = PerformanceLogic.resolve(mode, detectedProfile)
+        previewCache.trimToSize(_profile.value.editorPreviewCacheEntries * 3072)
+        viewModelScope.launch {
+            try { settingsStore.setPerfMode(mode) } catch (_: Throwable) {}
+        }
+    }
+
     fun setAdaptiveLowLight(on: Boolean) {
         viewModelScope.launch {
             try { settingsStore.setAdaptiveLowLight(on) } catch (_: Throwable) {}
@@ -304,7 +334,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         evaluateLowLight()
     }
 
+    @Volatile private var lastLowLightEvalMs = 0L
     private fun evaluateLowLight() {
+        // v1.5.10: CaptureResult datang per frame preview; di profil
+        // Ringan evaluasi Adaptif + update state cukup 2x/detik.
+        val gate = _profile.value.exposureSampleIntervalMs
+        val nowMs = System.currentTimeMillis()
+        if (gate > 0 && nowMs - lastLowLightEvalMs < gate) return
+        lastLowLightEvalMs = nowMs
         if (!_settings.value.adaptiveLowLight || _editor.value.open) {
             if (_state.value.adaptiveActive)
                 _state.update { it.copy(adaptiveActive = false) }
@@ -313,15 +350,21 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val active = lowLight.onSample(LowLightLogic.Sample(
             atMs = System.currentTimeMillis(), luma = lastLuma,
             iso = lastIso, exposureMs = lastExposureMs, lux = lastLux))
-        _state.update {
-            it.copy(adaptiveActive = active, adaptiveScore = lowLight.score)
+        val cur = _state.value
+        if (cur.adaptiveActive != active ||
+            kotlin.math.abs(cur.adaptiveScore - lowLight.score) > 0.02f) {
+            _state.update {
+                it.copy(adaptiveActive = active,
+                    adaptiveScore = lowLight.score)
+            }
         }
     }
 
     fun cancelAdaptive() { adaptiveCancel = true }
     fun beginAdaptive(): Int {
         adaptiveCancel = false
-        return LowLightLogic.frameCount(_state.value.adaptiveScore)
+        return minOf(LowLightLogic.frameCount(_state.value.adaptiveScore),
+            _profile.value.adaptiveMaxFrames)
     }
     fun adaptiveCancelled(): Boolean = adaptiveCancel
     fun setAdaptiveProgress(label: String?) =
@@ -330,7 +373,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     /** Light live analysis: only the single subject point, nothing to follow. */
     val analyzer = ImageAnalysis.Analyzer { proxy: ImageProxy ->
         val now = System.currentTimeMillis()
-        if (busy || now - lastAnalysisMs < thermalPolicy.analysisIntervalMs || _editor.value.open) {
+        if (busy || now - lastAnalysisMs < maxOf(thermalPolicy.analysisIntervalMs,
+                _profile.value.analysisIntervalMs) || _editor.value.open) {
             proxy.close(); return@Analyzer
         }
         if (!viewModelScope.isActive) { proxy.close(); return@Analyzer }
@@ -342,8 +386,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun analyzeLive(proxy: ImageProxy) {
-        // Luminansi rerata bidang Y (sampel kasar) untuk Adaptif.
-        try {
+        // Luminansi bidang Y hanya bila Adaptif aktif (Fase 1 audit:
+        // jangan bayar sampel per frame untuk fitur yang mati).
+        if (_settings.value.adaptiveLowLight) try {
             val plane = proxy.planes[0]
             val buf = plane.buffer.duplicate()
             var sum = 0L; var count = 0
@@ -356,9 +401,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     if (idx < buf.limit()) {
                         sum += buf.get(idx).toInt() and 0xFF; count++
                     }
-                    x += 16
+                    x += _profile.value.lumaSampleStep
                 }
-                y += 16
+                y += _profile.value.lumaSampleStep
             }
             if (count > 0) {
                 lastLuma = (sum.toFloat() / count) / 255f
@@ -403,7 +448,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             // without this the first photo silently uses luma fallback
             // features (no horizon) while the summary still claims CLAHE.
             OpenCvInit.init()
-            val bmp = PhotoStore.loadBitmap(app, uri, maxDim = 1600)
+            val bmp = PhotoStore.loadBitmap(app, uri,
+                maxDim = _profile.value.editorSourceMaxDim)
             if (gen != editorGeneration.get()) { bmp?.recycle(); return@launch }
             if (bmp == null) {
                 _editor.update {
@@ -536,7 +582,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
         aiCancel = false
         _editor.update { it.copy(aiBusy = kind, aiProgress = 0f,
-            aiCancelling = false, message = "$label…") }
+            aiCancelling = false, message = if (
+                _profile.value.tier == PerfTier.RINGAN)
+                "$label… · profil Ringan, model besar bisa lambat"
+            else "$label…") }
         val gen = editorGeneration.get()
         aiJob = viewModelScope.launch(Dispatchers.Default) {
             var cropped: Bitmap? = null
@@ -553,7 +602,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 // 6000), bukan bitmap editor 1600px yang membuang
                 // detail sebelum model/fallback berjalan.
                 val srcBmp = e.sourceUri?.let { uri ->
-                    PhotoStore.loadBitmap(getApplication(), uri, maxDim = 6000)
+                    PhotoStore.loadBitmap(getApplication(), uri, maxDim = _profile.value.fullResMaxDim)
                 }?.also { fullSrc = it } ?: bmp
                 cropped = EnhanceEngine.cropAndEnhance(srcBmp, crop, currentParams(f, e))
                 if (cropped == null) {
@@ -566,7 +615,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         else capWork(cropped)
                     work = w
                     val cappedNote = if (w !== cropped)
-                        " (dibatasi ${OnnxModels.MAX_WORK_LONG}px)" else ""
+                        " (dibatasi ${_profile.value.aiWorkMaxLong}px)" else ""
                     val progress: (Float) -> Unit = { p ->
                         _editor.update { cur ->
                             if (cur.aiBusy == kind) cur.copy(aiProgress = p) else cur
@@ -576,7 +625,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         "upscale" -> {
                             val file = modelFile("realesrgan-x4v3")
                             val r = file?.let {
-                                OnnxUpscale.upscale(it, cropped, { aiCancel }, progress)
+                                OnnxUpscale.upscale(it, cropped, { aiCancel }, progress,
+                                    threads = _profile.value.aiThreads,
+                                    tile = _profile.value.upscaleTile,
+                                    overlap = _profile.value.upscaleOverlap,
+                                    maxInput = _profile.value.upscaleMaxInput)
                             }
                             when (AiMath.upscaleAction(
                                 cancelled = aiCancel || r?.cancelled == true,
@@ -586,7 +639,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                                     note = "Upscale AI selesai (Real-ESRGAN) • " +
                                         "${r?.outputW}×${r?.outputH}" +
                                         if (r?.capped == true)
-                                            " (dibatasi ${AiMath.UPSCALE_MAX_OUTPUT}px)"
+                                            " (dibatasi ${_profile.value.upscaleMaxInput * 4}px)"
                                         else ""
                                 }
                                 AiMath.UpscaleAction.CANCELLED -> {
@@ -605,7 +658,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         "denoise" -> {
                             val file = modelFile("scunet")
                             val r = file?.let {
-                                OnnxModels.denoise(it, w, { aiCancel }, progress)
+                                OnnxModels.denoise(it, w, { aiCancel }, progress,
+                                    threads = _profile.value.aiThreads,
+                                    tileSize = _profile.value.aiTile,
+                                    overlap = _profile.value.aiTileOverlap)
                             }
                             if (r?.bitmap != null) {
                                 note = "Denoise AI selesai (SCUNet)$cappedNote"
@@ -623,7 +679,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         "deblur" -> {
                             val file = modelFile("nafnet")
                             val r = file?.let {
-                                OnnxModels.deblur(it, w, { aiCancel }, progress)
+                                OnnxModels.deblur(it, w, { aiCancel }, progress,
+                                    threads = _profile.value.aiThreads)
                             }
                             if (r?.bitmap != null) {
                                 note = "Deblur AI selesai (NAFNet)$cappedNote"
@@ -644,7 +701,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                                 note = "Unduh DDColor dulu untuk colorize"
                             } else {
                                 val r = OnnxModels.colorize(
-                                    file, w, { aiCancel }, progress)
+                                    file, w, { aiCancel }, progress,
+                                    threads = _profile.value.aiThreads)
                                 if (r.bitmap != null) {
                                     note = "Colorize AI selesai (DDColor)$cappedNote"
                                     out = r.bitmap
@@ -746,7 +804,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 for (uri in uris) {
                     if (adaptiveCancel) break
-                    PhotoStore.loadBitmap(app, uri, maxDim = 6000)
+                    PhotoStore.loadBitmap(app, uri, maxDim = _profile.value.fullResMaxDim)
                         ?.let { bitmaps += it }
                 }
                 if (bitmaps.size < 2) {
@@ -886,7 +944,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Downscale a working copy so the long side fits the AI cap. */
     private fun capWork(bmp: Bitmap): Bitmap {
-        val (w, h) = AiMath.capLongSide(bmp.width, bmp.height, OnnxModels.MAX_WORK_LONG)
+        val (w, h) = AiMath.capLongSide(bmp.width, bmp.height,
+            _profile.value.aiWorkMaxLong)
         if (w == bmp.width && h == bmp.height) return bmp
         return try { Bitmap.createScaledBitmap(bmp, w, h, true) }
             catch (_: Throwable) { bmp }
@@ -944,7 +1003,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 // 6000), bukan bitmap editor 1600px yang membuang
                 // detail sebelum model/fallback berjalan.
                 val srcBmp = e.sourceUri?.let { uri ->
-                    PhotoStore.loadBitmap(getApplication(), uri, maxDim = 6000)
+                    PhotoStore.loadBitmap(getApplication(), uri, maxDim = _profile.value.fullResMaxDim)
                 }?.also { fullSrc = it } ?: bmp
                 cropped = EnhanceEngine.cropAndEnhance(srcBmp, crop, currentParams(f, e))
                 if (cropped == null) {
@@ -955,7 +1014,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     val w = capWork(cropped)
                     work = w
                     val mask = AiMath.rasterizeStrokes(strokes, w.width, w.height)
-                    val r = OnnxModels.erase(file, w, mask, { aiCancel }) { p ->
+                    val r = OnnxModels.erase(file, w, mask, { aiCancel },
+                        threads = _profile.value.aiThreads) { p ->
                         _editor.update { cur ->
                             if (cur.aiBusy == "erase") cur.copy(aiProgress = p) else cur
                         }
@@ -963,7 +1023,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     if (r.bitmap != null) {
                         note = "Objek dihapus (LaMa)" +
                             if (w !== cropped)
-                                " (dibatasi ${OnnxModels.MAX_WORK_LONG}px)" else ""
+                                " (dibatasi ${_profile.value.aiWorkMaxLong}px)" else ""
                         out = r.bitmap
                     } else note = if (r.note == "Dibatalkan" || aiCancel)
                         "Hapus objek dibatalkan" else "Hapus objek gagal — ${r.note}"
@@ -1162,7 +1222,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     previewWidth = previewSrc.width)
                 val cached = previewCache.get(cacheKey)
                 val enhanced = cached ?: EnhanceEngine.cropAndEnhance(previewSrc, crop, params)
-                    ?.also { previewCache.put(cacheKey, it) }
+                    ?.also {
+                        previewCache.put(cacheKey, it)
+                        previewCache.trimToSize(
+                            _profile.value.editorPreviewCacheEntries * 3072)
+                    }
                 val original = EnhanceEngine.cropBitmap(previewSrc, crop)
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 if (previewSrc !== bmp) previewSrc.recycle()
@@ -1193,7 +1257,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun downscaleForPreview(bmp: Bitmap): Bitmap {
-        val maxDim = thermalPolicy.previewMaxDim
+        val maxDim = minOf(thermalPolicy.previewMaxDim,
+            _profile.value.editorPreviewMaxDim)
         val longEdge = maxOf(bmp.width, bmp.height)
         if (longEdge <= maxDim) return bmp
         val scale = maxDim.toFloat() / longEdge
@@ -1236,7 +1301,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     try { ai.copy(Bitmap.Config.ARGB_8888, false) }
                     catch (_: Throwable) { null }
                 } else {
-                    val full = PhotoStore.loadBitmap(app, uri, maxDim = 6000)
+                    val full = PhotoStore.loadBitmap(app, uri, maxDim = _profile.value.fullResMaxDim)
                     if (full == null) null else {
                         val params = currentParams(f, e)
                         val outBmp = EnhanceEngine.cropAndEnhance(full, crop, params)

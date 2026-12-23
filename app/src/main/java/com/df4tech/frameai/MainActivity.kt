@@ -123,7 +123,9 @@ class MainActivity : ComponentActivity() {
                 val models by vm.models.collectAsStateWithLifecycle()
                 val modelDownload by vm.modelDownload.collectAsStateWithLifecycle()
                 var destination by remember { mutableStateOf(Destination.CAMERA) }
-                val reduceMotion = rememberReduceMotion()
+                val profile by vm.profile.collectAsStateWithLifecycle()
+                val reduceMotion =
+                    rememberReduceMotion(profile.reduceAnimations)
                 val scope = rememberCoroutineScope()
                 val density = LocalDensity.current
 
@@ -221,6 +223,7 @@ class MainActivity : ComponentActivity() {
                                 horizonAssist = appSettings.horizonAssist,
                                 previewStabilize =
                                     appSettings.previewStabilize,
+                                profile = profile,
                                 onFlashUnavailable = { flash = false })
                             Destination.GALLERY -> GalleryScreen(
                                 onEditPhoto = { uri -> vm.openEditor(uri) },
@@ -233,7 +236,8 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onBack = { destination = Destination.CAMERA },
                                 onViewerChanged = { viewerOpen = it },
-                                onIslandContext = { galleryLabel = it })
+                                onIslandContext = { galleryLabel = it },
+                                profile = profile)
                         }
                     }
                     // Editor bersama di atas destinasi.
@@ -696,6 +700,15 @@ class MainActivity : ComponentActivity() {
                                                     onPreviewStabilize = {
                                                         vm.setPreviewStabilize(it)
                                                     },
+                                                    perfMode =
+                                                        appSettings.perfMode,
+                                                    onPerfMode = {
+                                                        vm.setPerfMode(it)
+                                                    },
+                                                    detectedTier =
+                                                        vm.detectedTier,
+                                                    effectiveTier =
+                                                        profile.tier,
                                                     category = cat)
                                             }
                                         }

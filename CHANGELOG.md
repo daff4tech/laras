@@ -1,3 +1,24 @@
+# LARAS v1.5.11 (code25) — 2026-12-23
+
+- Fase 0 audit performa (`docs/PERFORMANCE_AUDIT.md`) + Fase 1
+  optimasi risiko rendah: cache pratinjau editor byte-bounded
+  (maks 36 MB), thread analisis kamera dimatikan saat layar
+  ditutup, evaluasi Adaptif dibatasi minimum 100 ms, client
+  ML Kit dipakai ulang, OpenCV lazy-load.
+- Keputusan Rust ditunda (`docs/RUST_DECISION.md`): gate
+  profiling perangkat belum terpenuhi.
+- Tes 165/165 lulus. Kualitas jepretan tidak berubah.
+
+# LARAS v1.5.10 (code24) — 2026-12-23
+
+- Profil performa adaptif Ringan/Standar/Tinggi otomatis dari
+  RAM/core/SoC, saklar manual di Pengaturan > Kamera.
+- Profil Ringan (perangkat lemah, mis. Helio G35 RAM 4 GB):
+  preview kamera 960x540 maks 30 fps, analisis subjek lebih
+  jarang, redraw sensor diperlambat dan diisolasi, stabilisasi
+  pratinjau mati; editor/galeri/AI diringankan, fitur tidak
+  dikunci. Perangkat kuat tetap profil Tinggi tanpa regresi.
+
 # LARAS v1.5.9 (code23) — 2026-12-23
 
 - Perbaikan bug tool Warna menampilkan gambar sesi sebelumnya: kunci

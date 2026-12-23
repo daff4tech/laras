@@ -53,11 +53,14 @@ object OnnxUpscale {
     fun upscale(
         modelFile: File, source: Bitmap,
         isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
+        threads: Int = THREADS, tile: Int = AiMath.UPSCALE_TILE,
+        overlap: Int = AiMath.UPSCALE_OVERLAP,
+        maxInput: Int = AiMath.UPSCALE_MAX_INPUT,
     ): Outcome {
         if (isCancelled()) return Outcome(null, "Dibatalkan", cancelled = true)
         if (!modelFile.exists()) return Outcome(null, "Model belum terunduh")
         if (source.width < 8 || source.height < 8) return Outcome(null, "Foto terlalu kecil")
-        val plan = AiMath.upscalePlan(source.width, source.height)
+        val plan = AiMath.upscalePlan(source.width, source.height, tile, overlap, maxInput)
         if (plan.tiles.isEmpty()) return Outcome(null, "Foto terlalu kecil")
         var inBmp: Bitmap? = null
         return try {
@@ -65,7 +68,7 @@ object OnnxUpscale {
                 Bitmap.createScaledBitmap(source, plan.inputW, plan.inputH, true)
                     .also { inBmp = it }
             } else source
-            runTiled(modelFile, bmp, plan, isCancelled, onProgress)
+            runTiled(modelFile, bmp, plan, isCancelled, onProgress, threads, overlap)
         } catch (t: Throwable) {
             if (isCancelled()) Outcome(null, "Dibatalkan", cancelled = true)
             else Outcome(null,
@@ -78,6 +81,7 @@ object OnnxUpscale {
     private fun runTiled(
         modelFile: File, bmp: Bitmap, plan: AiMath.UpscalePlan,
         isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
+        threads: Int = THREADS, overlap: Int = AiMath.UPSCALE_OVERLAP,
     ): Outcome {
         val scale = AiMath.UPSCALE_SCALE
         val outW = plan.outputW
@@ -89,7 +93,7 @@ object OnnxUpscale {
 
         val env = OrtEnvironment.getEnvironment()
         val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(THREADS)
+            setIntraOpNumThreads(threads.coerceIn(1, 8))
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
         if (isCancelled()) return Outcome(null, "Dibatalkan", cancelled = true)
@@ -127,7 +131,7 @@ object OnnxUpscale {
                             return Outcome(null, "Output model tidak dikenal")
                         blendTile(
                             plane, ow, oh, tile, bmp.width, bmp.height,
-                            outPixels, weights, outW)
+                            outPixels, weights, outW, overlap)
                     }
                 }
                 onProgress(AiMath.tileProgress(index + 1, plan.tiles.size))
@@ -154,9 +158,10 @@ object OnnxUpscale {
         plane: FloatArray, ow: Int, oh: Int, tile: AiMath.IntRect,
         imgW: Int, imgH: Int,
         outPixels: IntArray, weights: ByteArray, outW: Int,
+        overlap: Int = AiMath.UPSCALE_OVERLAP,
     ) {
         val scale = AiMath.UPSCALE_SCALE
-        val band = AiMath.UPSCALE_OVERLAP * scale
+        val band = overlap * scale
         val planeSize = ow * oh
         val wx = FloatArray(ow) { x ->
             AiMath.edgeWeight(x, ow, tile.left == 0, tile.right >= imgW, band)

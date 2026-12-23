@@ -42,12 +42,13 @@ import kotlin.coroutines.resume
  * salah satunya masuk cache. Di grid normal ini jarang (id unik per
  * sel) dan hasil kedua menimpa cache dengan bitmap setara.
  */
-class ThumbnailLoader(context: Context) {
+class ThumbnailLoader(context: Context,
+                      private val cacheMaxKb: Int = MAX_CACHE_KB) {
 
     private val appContext: Context = context.applicationContext
 
     private val cache: LruCache<String, Bitmap> =
-        object : LruCache<String, Bitmap>(cacheSizeKb()) {
+        object : LruCache<String, Bitmap>(cacheSizeKb(cacheMaxKb)) {
             override fun sizeOf(key: String, value: Bitmap): Int =
                 (value.byteCount / 1024).coerceAtLeast(1)
         }
@@ -153,9 +154,9 @@ class ThumbnailLoader(context: Context) {
         private const val MAX_CACHE_KB = 64 * 1024       // 64 MB
 
         /** 1/8 max heap dalam KB, dibatasi agar aman di RAM kecil. */
-        private fun cacheSizeKb(): Int {
+        private fun cacheSizeKb(capKb: Int = MAX_CACHE_KB): Int {
             val eighthKb = (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt()
-            return eighthKb.coerceIn(MIN_CACHE_KB, MAX_CACHE_KB)
+            return eighthKb.coerceIn(MIN_CACHE_KB, capKb.coerceAtLeast(MIN_CACHE_KB))
         }
     }
 }

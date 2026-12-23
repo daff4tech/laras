@@ -31,6 +31,8 @@ import android.hardware.camera2.TotalCaptureResult
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.df4tech.frameai.core.perf.PerformanceLogic
+import com.df4tech.frameai.core.perf.PerformanceProfile
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -55,13 +57,18 @@ class CameraController(private val context: Context) {
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
     private var imageCapture: ImageCapture? = null
-    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private var analysisExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var closed = false
     var lensFacing: Int = CameraSelector.LENS_FACING_BACK; private set
     var flashOn: Boolean = false; private set
     @Volatile private var targetRotation: Int = Surface.ROTATION_0
 
     fun bind(owner: LifecycleOwner, previewView: PreviewView, analyzer: ImageAnalysis.Analyzer,
-             onError: (String) -> Unit) {
+             onError: (String) -> Unit,
+             profile: PerformanceProfile = PerformanceProfile.TINGGI) {
+        if (closed || analysisExecutor.isShutdown) {
+            analysisExecutor = Executors.newSingleThreadExecutor(); closed = false
+        }
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             try {
@@ -97,7 +104,7 @@ class CameraController(private val context: Context) {
                                 AspectRatioStrategy
                                     .RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                             .setResolutionStrategy(ResolutionStrategy(
-                                Size(1920, 1080),
+                                Size(profile.previewWidth, profile.previewHeight),
                                 ResolutionStrategy
                                     .FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
                             .build())
@@ -145,7 +152,8 @@ class CameraController(private val context: Context) {
                                     .CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
                         }
                         val fps = PreviewSmoothness.pickFpsRange(
-                                    ranges?.map { it.lower to it.upper })
+                                    ranges?.map { it.lower to it.upper },
+                                    profile.previewFpsCap)
                                     ?.let { Range(it.first, it.second) }
                         if (fps != null) {
                             Camera2Interop.Extender(previewBuilder)
@@ -158,7 +166,7 @@ class CameraController(private val context: Context) {
                 preview = previewBuilder.build()
                     .also { it.setSurfaceProvider(previewView.surfaceProvider) }
                 analysis = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(640, 480))
+                    .setTargetResolution(Size(profile.analysisWidth, profile.analysisHeight))
                     .setTargetRotation(targetRotation)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
@@ -230,11 +238,21 @@ class CameraController(private val context: Context) {
         }, ContextCompat.getMainExecutor(context))
     }
 
+    /** Fase 1 audit: thread analisis tidak boleh hidup melewati layar
+     *  kamera. bind() berikutnya membuat executor baru bila perlu. */
+    fun close() {
+        closed = true
+        try { analysis?.clearAnalyzer() } catch (_: Throwable) {}
+        try { analysisExecutor.shutdownNow() } catch (_: Throwable) {}
+        onExposureSample = null
+    }
+
     fun toggleLens(owner: LifecycleOwner, previewView: PreviewView, analyzer: ImageAnalysis.Analyzer,
-                   onError: (String) -> Unit) {
+                   onError: (String) -> Unit,
+                   profile: PerformanceProfile = PerformanceProfile.TINGGI) {
         lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
             CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-        bind(owner, previewView, analyzer, onError)
+        bind(owner, previewView, analyzer, onError, profile)
     }
 
     /** Rotation changes are handled by the activity (configChanges), so the
@@ -391,13 +409,7 @@ object FrameConverter {
  * turun di cahaya rendah), lalu berakhir >=30 berlantai terendah.
  */
 object PreviewSmoothness {
-    fun pickFpsRange(ranges: List<Pair<Int, Int>>?): Pair<Int, Int>? {
-        if (ranges.isNullOrEmpty()) return null
-        ranges.filter { it.second >= 60 && it.first <= 30 }
-            .minByOrNull { it.first }?.let { return it }
-        ranges.filter { it.second >= 30 }
-            .minWithOrNull(compareBy({ -it.second }, { it.first }))
-            ?.let { return it }
-        return ranges.maxByOrNull { it.second }
-    }
+    fun pickFpsRange(ranges: List<Pair<Int, Int>>?,
+                     cap: Int = 0): Pair<Int, Int>? =
+        PerformanceLogic.pickFpsRange(ranges, cap)
 }

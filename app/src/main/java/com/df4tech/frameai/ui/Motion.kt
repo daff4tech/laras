@@ -27,9 +27,10 @@ object Motion {
 }
 
 @Composable
-fun rememberReduceMotion(): Boolean {
+fun rememberReduceMotion(forceReduce: Boolean = false): Boolean {
     val context = LocalContext.current
-    return remember {
+    return remember(forceReduce) {
+        if (forceReduce) return@remember true
         try {
             val scale = Settings.Global.getFloat(
                 context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)

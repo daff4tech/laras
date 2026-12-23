@@ -86,7 +86,8 @@ private enum class DashTab(val label: String) {
 fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
     val context = LocalContext.current
     var comparing by remember { mutableStateOf(false) }
-    val reduceMotion = rememberReduceMotion()
+    val profile by vm.profile.collectAsStateWithLifecycle()
+    val reduceMotion = rememberReduceMotion(profile.reduceAnimations)
     var tab by remember { mutableStateOf(DashTab.CROP) }
     var panelLevel by remember { mutableIntStateOf(1) } // 0 ciut, 1 setengah, 2 penuh
     var showResult by remember { mutableStateOf(false) }
@@ -182,7 +183,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                             })
                         }, contentAlignment = Alignment.Center) {
                         if (shown != null) {
-                            Crossfade(targetState = shown, animationSpec = tween(220),
+                            Crossfade(targetState = shown, animationSpec = tween(if (reduceMotion) 0 else 220),
                                 label = "preview") { bmp ->
                                 Image(bmp.asImageBitmap(),
                                     contentDescription = if (comparing) "Sebelum"

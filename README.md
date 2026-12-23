@@ -2,7 +2,7 @@
 
 > Sebelumnya FRAME AI — nama kini LARAS, dari "selaras": komposisi dan warna diseimbangkan AI. Repositori ini dipertahankan dari masa Frame; riwayat, release, dan CI tidak dibuat ulang.
 
-![Version](https://img.shields.io/badge/version-1.5.9-C9A15A)
+![Version](https://img.shields.io/badge/version-1.5.11-C9A15A)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-14120F)
 ![Architecture](https://img.shields.io/badge/arch-arm64--v8a-14120F)
@@ -47,7 +47,7 @@ meluncur beranimasi saat berganti tool, teks seperlunya.
 - **Detail setara kamera bawaan** — jepret kualitas maksimum,
   JPEG 97, slider Detail di tab Warna, AI bekerja dari crop
   resolusi penuh; karakter warna LARAS dipertahankan.
-- **Horizon assist + water level** — garis horizon mengikuti kemiringan
+- **Profil performa adaptif Ringan/Standar/Tinggi untuk perangkat lemah (mode kamera diringankan otomatis). Horizon assist + water level** — garis horizon mengikuti kemiringan
   perangkat dan berubah warna saat benar-benar level, tabung water
   level vertikal simetris di tepi kiri-kanan viewfinder, pratinjau
   yang lebih mulus, dan stabilisasi goyangan tampilan; semuanya bisa
@@ -110,7 +110,7 @@ build debug memakai debug keystore bawaan Android Studio/Gradle.
 ## Status jujur
 
 - **Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB, Android 16). Belum diuji di perangkat lain.**
-- v1.5.9 lulus 156/156 unit test, build terverifikasi, dan CI hijau;
+- v1.5.11 lulus 165/165 unit test, build terverifikasi, dan CI hijau;
   fitur terbarunya (pil liquid glass, horizon assist + water level,
   stabilisasi viewfinder, perbaikan cache sesi editor) belum teruji
   di HP fisik — vonis akhir di perangkat pengguna.

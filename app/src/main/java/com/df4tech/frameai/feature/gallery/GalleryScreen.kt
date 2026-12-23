@@ -112,6 +112,7 @@ import com.df4tech.frameai.core.gallery.GalleryPhoto
 import com.df4tech.frameai.core.gallery.GalleryRepository
 import com.df4tech.frameai.core.gallery.GallerySort
 import com.df4tech.frameai.core.gallery.ThumbnailLoader
+import com.df4tech.frameai.core.perf.PerformanceProfile
 import com.df4tech.frameai.core.gallery.contentUri
 import com.df4tech.frameai.core.gallery.coverUri
 import com.df4tech.frameai.ui.GalleryHeaderLogic
@@ -160,13 +161,15 @@ fun GalleryScreen(
     modifier: Modifier = Modifier,
     onViewerChanged: (Boolean) -> Unit = {},
     onIslandContext: (String) -> Unit = {},
+    profile: PerformanceProfile = PerformanceProfile.TINGGI,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val reduceMotion = rememberReduceMotion()
+    val reduceMotion = rememberReduceMotion(profile.reduceAnimations)
     val repository = remember { GalleryRepository(context) }
-    val thumbnailLoader = remember { ThumbnailLoader(context) }
+    val thumbnailLoader = remember(profile.galleryCacheMaxKb) {
+        ThumbnailLoader(context, profile.galleryCacheMaxKb) }
     val snackbarHostState = remember { SnackbarHostState() }
     val gridState = rememberLazyGridState()
 
@@ -660,7 +663,7 @@ fun GalleryScreen(
                                     bottom = Glass.NavContentClearance + Glass.SpaceSm)) {
                                 visibleAlbums.forEach { album ->
                                     item(key = album.bucketId) {
-                                        AlbumRow(album, thumbnailLoader) {
+                                        AlbumRow(album, thumbnailLoader, profile.thumbPx) {
                                             selectedAlbum = album
                                             selectionMode = false
                                             selectedIds = emptySet()
@@ -693,6 +696,7 @@ fun GalleryScreen(
                                 PhotoCell(
                                     photo = photo,
                                     loader = thumbnailLoader,
+                                    thumbPx = profile.thumbPx,
                                     selected = photo.id in selectedIds,
                                     selectionMode = selectionMode,
                                     onClick = {
@@ -751,6 +755,8 @@ fun GalleryScreen(
                 GalleryViewer(
                     photo = viewerPhoto,
                     loader = thumbnailLoader,
+                    thumbPx = profile.thumbPx,
+                    previewMaxDim = profile.galleryPreviewMaxDim,
                     hasPrevious = viewerIndex > 0,
                     hasNext = viewerIndex in 0 until photos.lastIndex,
                     onPrevious = {
@@ -815,17 +821,18 @@ private fun SortAction(
 private fun PhotoCell(
     photo: GalleryPhoto,
     loader: ThumbnailLoader,
+    thumbPx: Int = THUMB_PX,
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val uri = remember(photo.id) { photo.contentUri() }
-    var bitmap by remember(photo.id) {
-        mutableStateOf(loader.cached(uri, THUMB_PX, THUMB_PX))
+    var bitmap by remember(photo.id, thumbPx) {
+        mutableStateOf(loader.cached(uri, thumbPx, thumbPx))
     }
-    LaunchedEffect(photo.id) {
-        if (bitmap == null) bitmap = loader.load(uri, THUMB_PX, THUMB_PX)
+    LaunchedEffect(photo.id, thumbPx) {
+        if (bitmap == null) bitmap = loader.load(uri, thumbPx, thumbPx)
     }
     Box(
         Modifier.aspectRatio(1f)
@@ -873,14 +880,15 @@ private fun PhotoCell(
 private fun AlbumRow(
     album: GalleryAlbum,
     loader: ThumbnailLoader,
+    thumbPx: Int = THUMB_PX,
     onClick: () -> Unit,
 ) {
     val uri = remember(album.coverPhotoId) { album.coverUri() }
-    var bitmap by remember(album.coverPhotoId) {
-        mutableStateOf(loader.cached(uri, THUMB_PX, THUMB_PX))
+    var bitmap by remember(album.coverPhotoId, thumbPx) {
+        mutableStateOf(loader.cached(uri, thumbPx, thumbPx))
     }
-    LaunchedEffect(album.coverPhotoId) {
-        if (bitmap == null) bitmap = loader.load(uri, THUMB_PX, THUMB_PX)
+    LaunchedEffect(album.coverPhotoId, thumbPx) {
+        if (bitmap == null) bitmap = loader.load(uri, thumbPx, thumbPx)
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { onClick() }
@@ -918,6 +926,8 @@ private fun AlbumRow(
 private fun GalleryViewer(
     photo: GalleryPhoto,
     loader: ThumbnailLoader,
+    thumbPx: Int = THUMB_PX,
+    previewMaxDim: Int = 2048,
     hasPrevious: Boolean,
     hasNext: Boolean,
     onPrevious: () -> Unit,
@@ -929,11 +939,11 @@ private fun GalleryViewer(
     onDelete: () -> Unit,
 ) {
     val uri = remember(photo.id) { photo.contentUri() }
-    var bitmap by remember(photo.id) {
-        mutableStateOf<Bitmap?>(loader.cached(uri, THUMB_PX, THUMB_PX))
+    var bitmap by remember(photo.id, thumbPx) {
+        mutableStateOf<Bitmap?>(loader.cached(uri, thumbPx, thumbPx))
     }
-    LaunchedEffect(photo.id) {
-        loader.loadPreview(uri)?.let { bitmap = it }
+    LaunchedEffect(photo.id, previewMaxDim) {
+        loader.loadPreview(uri, previewMaxDim)?.let { bitmap = it }
     }
 
     // Zoom/pan direset tiap ganti foto.

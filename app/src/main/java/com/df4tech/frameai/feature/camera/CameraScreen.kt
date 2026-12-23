@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.df4tech.frameai.core.camera.CameraController
 import com.df4tech.frameai.core.camera.LevelLogic
 import com.df4tech.frameai.core.camera.PreviewStabilizer
+import com.df4tech.frameai.core.perf.PerformanceProfile
 import androidx.compose.ui.graphics.graphicsLayer
 import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.TextAction
@@ -79,7 +80,12 @@ fun CameraScreen(
     // goyangan pratinjau (Pengaturan > Kamera, default aktif).
     horizonAssist: Boolean = true,
     previewStabilize: Boolean = true,
+    profile: PerformanceProfile = PerformanceProfile.TINGGI,
 ) {
+    // Profil Ringan: stabilisasi pratinjau dimatikan efektif
+    // (transform per frame + spring), horizon tetap tampil.
+    val stabilizeEffective = previewStabilize &&
+        profile.previewStabilizeAllowed
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val state by vm.state.collectAsStateWithLifecycle()
@@ -113,6 +119,7 @@ fun CameraScreen(
     }
 
     val controller = remember { CameraController(context) }
+    DisposableEffect(controller) { onDispose { controller.close() } }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var capturing by remember { mutableStateOf(false) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
@@ -148,8 +155,9 @@ fun CameraScreen(
     var compensation by remember {
         mutableStateOf(PreviewStabilizer.Compensation()) }
     val stabilizer = remember { PreviewStabilizer() }
-    DisposableEffect(context, horizonAssist, previewStabilize) {
-        if (!horizonAssist && !previewStabilize) {
+    DisposableEffect(context, horizonAssist, stabilizeEffective,
+        profile.sensorIntervalMs) {
+        if (!horizonAssist && !stabilizeEffective) {
             level = null; stabilizer.reset()
             compensation = PreviewStabilizer.Compensation()
             onDispose { }
@@ -202,11 +210,14 @@ fun CameraScreen(
                             else (now - lastMs) / 1000f
                         // Batasi recomposition ~30 fps; sensor boleh
                         // lebih cepat untuk spring stabilisasi.
-                        if (now - lastMs >= 33 || lastMs == 0L) {
+                        if (now - lastMs >= profile.sensorIntervalMs ||
+                            lastMs == 0L) {
                             lastMs = now
                             level = lv
-                            compensation = if (previewStabilize)
-                                stabilizer.update(lv, dt.coerceAtLeast(0.033f))
+                            compensation = if (stabilizeEffective)
+                                stabilizer.update(lv,
+                                    dt.coerceAtLeast(
+                                        profile.sensorIntervalMs / 1000f))
                             else PreviewStabilizer.Compensation()
                         }
                     } catch (_: Throwable) { /* sensor opsional */ }
@@ -217,7 +228,7 @@ fun CameraScreen(
             if (sensor != null) {
                 try {
                     sm?.registerListener(listener, sensor,
-                        android.hardware.SensorManager.SENSOR_DELAY_GAME)
+                        (profile.sensorIntervalMs * 1000).toInt())
                 } catch (_: Throwable) {}
             }
             onDispose {
@@ -279,7 +290,7 @@ fun CameraScreen(
         controller.setTargetRotation(displayRotation(context))
     }
 
-    val reduceMotion = rememberReduceMotion()
+    val reduceMotion = rememberReduceMotion(profile.reduceAnimations)
 
     LaunchedEffect(flash) {
         if (!controller.setFlash(flash) && flash) {
@@ -287,9 +298,20 @@ fun CameraScreen(
             onFlashUnavailable()
         }
     }
+    var boundProfile by remember { mutableStateOf(profile) }
+    LaunchedEffect(profile) {
+        if (profile != boundProfile) {
+            boundProfile = profile
+            previewView?.let {
+                controller.bind(owner, it, vm.analyzer,
+                    { e -> vm.setError(e) }, profile)
+            }
+        }
+    }
     LaunchedEffect(lensRequest) {
         if (lensRequest > 0) previewView?.let {
-            controller.toggleLens(owner, it, vm.analyzer) { e -> vm.setError(e) }
+            controller.toggleLens(owner, it, vm.analyzer,
+                    { e -> vm.setError(e) }, profile)
         }
     }
 
@@ -338,13 +360,14 @@ fun CameraScreen(
                 // bukan TextureView yang menyalin tiap frame.
                 implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                 previewView = this
-                controller.bind(owner, this, vm.analyzer) { vm.setError(it) }
+                controller.bind(owner, this, vm.analyzer,
+                    { vm.setError(it) }, profile)
             }
         }, modifier = Modifier.fillMaxSize()
             .graphicsLayer {
                 // v1.5.8 stabilisasi pratinjau: kompensasi terbatas
                 // di dalam margin crop; framing hasil tidak berubah.
-                if (previewStabilize && level != null) {
+                if (stabilizeEffective && level != null) {
                     scaleX = compensation.scale
                     scaleY = compensation.scale
                     translationX = compensation.shiftX * viewSize.width
@@ -364,7 +387,7 @@ fun CameraScreen(
         // Ikut transform stabilisasi agar titik subjek menempel
         // pada pratinjau yang bergeser.
         Canvas(Modifier.fillMaxSize().graphicsLayer {
-            if (previewStabilize && level != null) {
+            if (stabilizeEffective && level != null) {
                 scaleX = compensation.scale
                 scaleY = compensation.scale
                 translationX = compensation.shiftX * viewSize.width
@@ -389,88 +412,7 @@ fun CameraScreen(
             }
         }
 
-        // v1.5.8 horizon assist + water level vertikal kiri-kanan.
-        // Di tengah vertikal viewfinder: jauh dari island di atas
-        // dan shutter di bawah, tidak menutupi subjek tengah
-        // (garis horizon bercelah di tengah).
-        val lv = level
-        if (horizonAssist && lv != null) {
-            val horizonColor = if (lv.isLevel) Glass.Ready else Glass.Accent
-            Canvas(Modifier.fillMaxSize()) {
-                val cy = size.height * 0.46f
-                val cx = size.width / 2f
-                val half = size.width * 0.23f
-                val gap = size.width * 0.045f
-                val ang = Math.toRadians(
-                    LevelLogic.horizonLineAngleDeg(lv.rollDeg).toDouble())
-                val dx = kotlin.math.cos(ang).toFloat()
-                val dy = kotlin.math.sin(ang).toFloat()
-                // Bayangan halus agar terbaca di preview terang.
-                for (pass in 0..1) {
-                    val col = if (pass == 0)
-                        Glass.Ink.copy(alpha = 0.45f)
-                    else horizonColor.copy(alpha = 0.92f)
-                    val w = if (pass == 0) 4.5f else 2.5f
-                    val oy = if (pass == 0) 1.5f else 0f
-                    drawLine(col,
-                        Offset(cx - half * dx, cy - half * dy + oy),
-                        Offset(cx - gap * dx, cy - gap * dy + oy), w)
-                    drawLine(col,
-                        Offset(cx + gap * dx, cy + gap * dy + oy),
-                        Offset(cx + half * dx, cy + half * dy + oy), w)
-                    // Takik ujung tegak lurus garis.
-                    val tx = -dy * 9f; val ty = dx * 9f
-                    drawLine(col,
-                        Offset(cx - half * dx - tx, cy - half * dy - ty + oy),
-                        Offset(cx - half * dx + tx, cy - half * dy + ty + oy), w)
-                    drawLine(col,
-                        Offset(cx + half * dx - tx, cy + half * dy - ty + oy),
-                        Offset(cx + half * dx + tx, cy + half * dy + ty + oy), w)
-                }
-                drawCircle(horizonColor, 3.5f, Offset(cx, cy))
-            }
-            // Angka derajat kecil di bawah garis horizon.
-            Box(Modifier.align(Alignment.Center)
-                .offset(y = (-8).dp)
-                .clip(RoundedCornerShape(50))
-                .background(Glass.Ink.copy(alpha = 0.45f))
-                .padding(horizontal = 8.dp, vertical = 2.dp)) {
-                Text("%+.1f°".format(lv.rollDeg),
-                    color = if (lv.isLevel) Glass.Ready else Glass.AccentSoft,
-                    fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            }
-            // Water level vertikal simetris kiri-kanan: tabung kaca
-            // tipis, isi brass, gelembung mengikuti pitch.
-            val bubble = LevelLogic.bubbleOffset(lv.pitchDeg)
-            val fill = LevelLogic.tubeFill(lv.pitchDeg)
-            val bubbleColor = if (kotlin.math.abs(lv.pitchDeg) <=
-                LevelLogic.LEVEL_TOLERANCE_DEG) Glass.Ready else Glass.Accent
-            for (side in 0..1) {
-                Box(Modifier.align(
-                        if (side == 0) Alignment.CenterStart
-                        else Alignment.CenterEnd)
-                    .padding(horizontal = 14.dp)
-                    .width(10.dp).height(180.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Glass.Ink.copy(alpha = 0.38f))
-                    .border(1.dp, Glass.Hairline, RoundedCornerShape(50))) {
-                    // Isi cairan dari dasar tabung.
-                    Box(Modifier.align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .fillMaxHeight(fill.coerceIn(0.04f, 0.96f))
-                        .background(Glass.Accent.copy(alpha = 0.55f)))
-                    // Garis tengah penanda level.
-                    Box(Modifier.align(Alignment.Center)
-                        .fillMaxWidth().height(1.dp)
-                        .background(Glass.TextPrimary.copy(alpha = 0.5f)))
-                    // Gelembung.
-                    Box(Modifier.align(Alignment.Center)
-                        .offset(y = (-bubble * 78f).dp)
-                        .size(7.dp).clip(CircleShape)
-                        .background(bubbleColor))
-                }
-            }
-        }
+        if (horizonAssist) HorizonOverlay { level }
 
         // Scrim tepi atas: keterbacaan teks polos di preview terang.
         Box(Modifier.fillMaxWidth().height(104.dp).align(Alignment.TopCenter)
@@ -533,6 +475,97 @@ fun CameraScreen(
                     Text("OK", color = Glass.AccentSoft, fontWeight = FontWeight.Bold) } })
         }
     }
+}
+
+
+/** Overlay horizon/water level terisolasi: pembacaan state sensor
+ *  hanya merecompose overlay ini, bukan seluruh layar kamera.
+ *  Di profil Ringan sensor dibatasi 80 ms (~12,5 fps redraw). */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.HorizonOverlay(levelProvider: () -> LevelLogic.Level?) {
+// v1.5.8 horizon assist + water level vertikal kiri-kanan.
+// Di tengah vertikal viewfinder: jauh dari island di atas
+// dan shutter di bawah, tidak menutupi subjek tengah
+// (garis horizon bercelah di tengah).
+val lv = levelProvider()
+if (lv != null) {
+    val horizonColor = if (lv.isLevel) Glass.Ready else Glass.Accent
+    Canvas(Modifier.fillMaxSize()) {
+        val cy = size.height * 0.46f
+        val cx = size.width / 2f
+        val half = size.width * 0.23f
+        val gap = size.width * 0.045f
+        val ang = Math.toRadians(
+            LevelLogic.horizonLineAngleDeg(lv.rollDeg).toDouble())
+        val dx = kotlin.math.cos(ang).toFloat()
+        val dy = kotlin.math.sin(ang).toFloat()
+        // Bayangan halus agar terbaca di preview terang.
+        for (pass in 0..1) {
+            val col = if (pass == 0)
+                Glass.Ink.copy(alpha = 0.45f)
+            else horizonColor.copy(alpha = 0.92f)
+            val w = if (pass == 0) 4.5f else 2.5f
+            val oy = if (pass == 0) 1.5f else 0f
+            drawLine(col,
+                Offset(cx - half * dx, cy - half * dy + oy),
+                Offset(cx - gap * dx, cy - gap * dy + oy), w)
+            drawLine(col,
+                Offset(cx + gap * dx, cy + gap * dy + oy),
+                Offset(cx + half * dx, cy + half * dy + oy), w)
+            // Takik ujung tegak lurus garis.
+            val tx = -dy * 9f; val ty = dx * 9f
+            drawLine(col,
+                Offset(cx - half * dx - tx, cy - half * dy - ty + oy),
+                Offset(cx - half * dx + tx, cy - half * dy + ty + oy), w)
+            drawLine(col,
+                Offset(cx + half * dx - tx, cy + half * dy - ty + oy),
+                Offset(cx + half * dx + tx, cy + half * dy + ty + oy), w)
+        }
+        drawCircle(horizonColor, 3.5f, Offset(cx, cy))
+    }
+    // Angka derajat kecil di bawah garis horizon.
+    Box(Modifier.align(Alignment.Center)
+        .offset(y = (-8).dp)
+        .clip(RoundedCornerShape(50))
+        .background(Glass.Ink.copy(alpha = 0.45f))
+        .padding(horizontal = 8.dp, vertical = 2.dp)) {
+        Text("%+.1f°".format(lv.rollDeg),
+            color = if (lv.isLevel) Glass.Ready else Glass.AccentSoft,
+            fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+    // Water level vertikal simetris kiri-kanan: tabung kaca
+    // tipis, isi brass, gelembung mengikuti pitch.
+    val bubble = LevelLogic.bubbleOffset(lv.pitchDeg)
+    val fill = LevelLogic.tubeFill(lv.pitchDeg)
+    val bubbleColor = if (kotlin.math.abs(lv.pitchDeg) <=
+        LevelLogic.LEVEL_TOLERANCE_DEG) Glass.Ready else Glass.Accent
+    for (side in 0..1) {
+        Box(Modifier.align(
+                if (side == 0) Alignment.CenterStart
+                else Alignment.CenterEnd)
+            .padding(horizontal = 14.dp)
+            .width(10.dp).height(180.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Glass.Ink.copy(alpha = 0.38f))
+            .border(1.dp, Glass.Hairline, RoundedCornerShape(50))) {
+            // Isi cairan dari dasar tabung.
+            Box(Modifier.align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(fill.coerceIn(0.04f, 0.96f))
+                .background(Glass.Accent.copy(alpha = 0.55f)))
+            // Garis tengah penanda level.
+            Box(Modifier.align(Alignment.Center)
+                .fillMaxWidth().height(1.dp)
+                .background(Glass.TextPrimary.copy(alpha = 0.5f)))
+            // Gelembung.
+            Box(Modifier.align(Alignment.Center)
+                .offset(y = (-bubble * 78f).dp)
+                .size(7.dp).clip(CircleShape)
+                .background(bubbleColor))
+        }
+    }
+}
+
 }
 
 private fun displayRotation(context: Context): Int =

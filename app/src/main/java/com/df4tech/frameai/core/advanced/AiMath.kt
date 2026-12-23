@@ -315,13 +315,15 @@ object AiMath {
     /** Single source of truth for upscale sizing + tiling: the engine
      *  runs exactly [UpscalePlan.tiles], so progress done/total and the
      *  cancel checks can never drift from the real work. */
-    fun upscalePlan(w: Int, h: Int): UpscalePlan {
-        val (iw, ih) = capLongSide(w, h, UPSCALE_MAX_INPUT)
+    fun upscalePlan(w: Int, h: Int, tile: Int = UPSCALE_TILE,
+                    overlap: Int = UPSCALE_OVERLAP,
+                    maxInput: Int = UPSCALE_MAX_INPUT): UpscalePlan {
+        val (iw, ih) = capLongSide(w, h, maxInput)
         return UpscalePlan(
             inputW = iw, inputH = ih,
             outputW = iw * UPSCALE_SCALE, outputH = ih * UPSCALE_SCALE,
             capped = iw != w || ih != h,
-            tiles = tilePlan(iw, ih, UPSCALE_TILE, UPSCALE_OVERLAP),
+            tiles = tilePlan(iw, ih, tile, overlap),
         )
     }
 
