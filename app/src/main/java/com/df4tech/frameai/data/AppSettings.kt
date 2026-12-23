@@ -16,6 +16,12 @@ private val Context.dataStore by preferencesDataStore(name = "frameai_settings")
 
 data class AppSettingsState(
     val learningCounts: Map<String, Int> = emptyMap(),
+    /** v1.5.6 mode Adaptif cahaya-rendah otomatis (default aktif). */
+    val adaptiveLowLight: Boolean = true,
+    /** v1.5.8 horizon assist + water level (default aktif). */
+    val horizonAssist: Boolean = true,
+    /** v1.5.8 stabilisasi goyangan pratinjau (default aktif). */
+    val previewStabilize: Boolean = true,
 )
 
 /**
@@ -27,9 +33,16 @@ data class AppSettingsState(
 class AppSettings(private val context: Context) {
     private val kLearning = stringPreferencesKey("learning")
     private val kLegacyCleaned = booleanPreferencesKey("legacy_cleaned_v140")
+    private val kAdaptive = booleanPreferencesKey("adaptive_low_light")
+    private val kHorizon = booleanPreferencesKey("horizon_assist")
+    private val kStabilize = booleanPreferencesKey("preview_stabilize")
 
     val state: Flow<AppSettingsState> = context.dataStore.data.map { p ->
-        AppSettingsState(learningCounts = LearningLogic.parse(p[kLearning]))
+        AppSettingsState(
+            learningCounts = LearningLogic.parse(p[kLearning]),
+            adaptiveLowLight = p[kAdaptive] ?: true,
+            horizonAssist = p[kHorizon] ?: true,
+            previewStabilize = p[kStabilize] ?: true)
     }
 
     suspend fun current(): AppSettingsState = state.first()
@@ -72,6 +85,15 @@ class AppSettings(private val context: Context) {
         val cur = LearningLogic.parse(context.dataStore.data.first()[kLearning])
         context.dataStore.edit { it[kLearning] = LearningLogic.serialize(LearningLogic.record(cur, key)) }
     }
+
+    suspend fun setAdaptiveLowLight(on: Boolean) =
+        context.dataStore.edit { it[kAdaptive] = on }
+
+    suspend fun setHorizonAssist(on: Boolean) =
+        context.dataStore.edit { it[kHorizon] = on }
+
+    suspend fun setPreviewStabilize(on: Boolean) =
+        context.dataStore.edit { it[kStabilize] = on }
 
     suspend fun resetLearning() = context.dataStore.edit { it[kLearning] = "" }
 

@@ -64,6 +64,7 @@ import com.df4tech.frameai.feature.camera.EditorUiState
 import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.SectionLabel
+import com.df4tech.frameai.ui.LiquidGlassPillTrack
 import com.df4tech.frameai.ui.TextAction
 import com.df4tech.frameai.ui.rememberReduceMotion
 
@@ -104,6 +105,10 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
             "Izin penyimpanan ditolak")
     }
     fun saveWithPermission() {
+        if (e.aiBusy != null) {
+            vm.setEditorMessage("Tunggu proses AI selesai atau batalkan dulu")
+            return
+        }
         if (Build.VERSION.SDK_INT < 29 &&
             androidx.core.content.ContextCompat.checkSelfPermission(
                 context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
@@ -283,12 +288,14 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                 }
                 // Frame/Hasil: teks polos di tepi bawah foto, bukan
                 // chip melayang di atas subjek. Sembunyi saat coret.
-                if (!e.eraseMode) Row(Modifier.align(Alignment.BottomStart)
-                    .padding(horizontal = Glass.SpaceSm),
-                    horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
-                    TextAction("FRAME", selected = !showResult) { showResult = false }
-                    TextAction("HASIL", selected = showResult) { showResult = true }
-                }
+                if (!e.eraseMode) LiquidGlassPillTrack(
+                    labels = listOf("FRAME", "HASIL"),
+                    selectedIndex = if (showResult) 1 else 0,
+                    modifier = Modifier.align(Alignment.BottomStart)
+                        .padding(horizontal = Glass.SpaceSm, vertical = 6.dp)
+                        .width(184.dp),
+                    reduceMotion = reduceMotion,
+                ) { showResult = it == 1 }
             }
 
             // ---- Panel dashboard bawah bertingkat ----
@@ -302,13 +309,11 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                 else spring(dampingRatio = 0.9f, stiffness = 380f), label = "panel")
             val missingModels = models.count { !it.installed }
             Column(Modifier.fillMaxWidth().height(panelHeight)
-                .background(Glass.SurfaceDeep)
-                .navigationBarsPadding()
-                .padding(horizontal = Glass.EdgePadding)) {
+                .background(Glass.SurfaceDeep)) {
                 HairlineDivider()
                 // Handle: seret naik/turun atau ketuk untuk ganti tingkat.
                 var dragAccum by remember { mutableFloatStateOf(0f) }
-                Box(Modifier.fillMaxWidth().heightIn(min = 36.dp)
+                Box(Modifier.fillMaxWidth().padding(horizontal = Glass.EdgePadding).heightIn(min = 36.dp)
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
                             onDragStart = { dragAccum = 0f },
@@ -326,26 +331,21 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                         .clip(RoundedCornerShape(50))
                         .background(Glass.TextMuted.copy(alpha = 0.55f)))
                 }
-                // Tab teks polos garis bawah brass (pola Lightroom):
-                // tanpa wadah pill, tanpa pill di dalam pill.
-                Row(Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    DashTab.entries.forEach { t ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextAction(t.label.uppercase(), selected = tab == t) {
-                                selectTab(t)
-                            }
-                            if (t == DashTab.AI && missingModels > 0)
-                                Box(Modifier.size(5.dp).clip(CircleShape)
-                                    .background(Glass.Warning))
-                        }
-                    }
-                }
-                HairlineDivider()
+                // v1.5.7: pil liquid glass per tool, indikator
+                // meluncur spring saat berganti tool.
+                LiquidGlassPillTrack(
+                    labels = DashTab.entries.map { it.label.uppercase() },
+                    selectedIndex = tab.ordinal,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = Glass.EdgePadding),
+                    badgeIndex = if (missingModels > 0)
+                        DashTab.AI.ordinal else -1,
+                    reduceMotion = reduceMotion,
+                ) { selectTab(DashTab.entries[it]) }
+                Spacer(Modifier.height(10.dp))
                 // Isi tab (scroll sendiri; panel ciut menyembunyikannya).
                 if (panelLevel > 0) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Glass.EdgePadding)) {
                         Crossfade(targetState = tab,
                             animationSpec = tween(if (reduceMotion) 0 else 200),
                             label = "tabContent") { current ->
@@ -365,6 +365,15 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
+                // v1.5.7 zona bawah terpisah: permukaan arang hangat
+                // berbeda tingkat dari dashboard + pemisah halus,
+                // hierarki aksi simpan jelas di bawah tool.
+                Column(Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(
+                        Glass.BottomZoneTop, Glass.BottomZone)))
+                    .navigationBarsPadding()
+                    .padding(horizontal = Glass.EdgePadding)) {
+                HairlineDivider(Modifier.padding(bottom = 8.dp))
                 // Pesan status + simpan/bagikan: selalu terlihat.
                 e.message?.let {
                     Text(it, color = if (e.saved != null) Glass.Ready else Glass.Warning,
@@ -372,14 +381,21 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                         modifier = Modifier.padding(vertical = 4.dp))
                 }
                 if (e.saved == null) {
+                    // v1.5.2: Simpan mati selama AI berjalan — jangan
+                    // menyimpan versi non-AI diam-diam. Aktif lagi
+                    // begitu AI selesai/dibatalkan/gagal.
+                    val saveEnabled = !e.saving && e.aiBusy == null
                     Box(Modifier.fillMaxWidth().heightIn(min = 54.dp)
                         .clip(RoundedCornerShape(Glass.RadiusMedium))
-                        .background(Glass.Accent)
-                        .clickable(enabled = !e.saving) { saveWithPermission() }
+                        .background(if (saveEnabled) Glass.Accent
+                            else Glass.SurfaceRaised)
+                        .clickable(enabled = saveEnabled) { saveWithPermission() }
                         .padding(horizontal = 20.dp, vertical = 13.dp),
                         contentAlignment = Alignment.Center) {
                         Text(if (e.saving) "Menyimpan…" else "Simpan",
-                            color = Glass.OnAccent, fontWeight = FontWeight.Bold,
+                            color = if (saveEnabled) Glass.OnAccent
+                                else Glass.TextMuted,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 16.sp)
                     }
                 } else {
@@ -415,6 +431,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                     }
                 }
                 Spacer(Modifier.height(12.dp))
+                }
             }
         }
     }
@@ -569,6 +586,16 @@ private fun WarnaTab(vm: CameraViewModel, e: EditorUiState) {
     Slider(value = e.intensity, onValueChange = { vm.setIntensity(it) },
         colors = SliderDefaults.colors(thumbColor = Glass.Accent,
             activeTrackColor = Glass.Accent, inactiveTrackColor = Glass.SurfaceRaised))
+    // v1.5.6 slider Detail: tekstur halus adaptif bergerbang noise.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
+        SectionLabel("DETAIL")
+        Text("${(e.detailAmount * 100).toInt()}%", color = Glass.AccentSoft,
+            fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    }
+    Slider(value = e.detailAmount, onValueChange = { vm.setDetailAmount(it) },
+        colors = SliderDefaults.colors(thumbColor = Glass.Accent,
+            activeTrackColor = Glass.Accent, inactiveTrackColor = Glass.SurfaceRaised))
 
 }
 
@@ -626,7 +653,11 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (busy) "Memproses…" else feature.label,
+                    Text(when {
+                        busy && e.aiCancelling -> "Membatalkan…"
+                        busy -> "Memproses…"
+                        else -> feature.label
+                    },
                         color = Glass.TextPrimary, fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold)
                     Text(when {
@@ -642,8 +673,12 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
                 }
                 when {
                     busy -> TextButton(onClick = { vm.cancelAi() },
+                        enabled = !e.aiCancelling,
                         modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Batal", color = Glass.Danger, fontWeight = FontWeight.Bold)
+                        Text("Batal",
+                            color = if (e.aiCancelling) Glass.TextMuted
+                                else Glass.Danger,
+                            fontWeight = FontWeight.Bold)
                     }
                     downloading -> TextButton(onClick = { vm.cancelModelDownload() },
                         modifier = Modifier.heightIn(min = 48.dp)) {
@@ -682,11 +717,34 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(if (e.aiBusy == "inpaint") "Memproses…" else "Pengganggu tepi",
-                color = Glass.TextPrimary, fontSize = 15.sp)
-            Text("Otomatis • OpenCV", color = Glass.TextMuted, fontSize = 11.sp)
+            Text(when {
+                e.aiBusy == "inpaint" && e.aiCancelling -> "Membatalkan…"
+                e.aiBusy == "inpaint" -> "Memproses…"
+                else -> "Pengganggu tepi"
+            }, color = Glass.TextPrimary, fontSize = 15.sp)
+            Text(if (e.aiBusy == "inpaint")
+                    "${((e.aiProgress ?: 0f) * 100).toInt()}%"
+                else "Otomatis • OpenCV",
+                color = Glass.TextMuted, fontSize = 11.sp)
         }
-        Text("›", color = Glass.TextMuted, fontSize = 18.sp)
+        if (e.aiBusy == "inpaint") {
+            TextButton(onClick = { vm.cancelAi() },
+                enabled = !e.aiCancelling,
+                modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Batal",
+                    color = if (e.aiCancelling) Glass.TextMuted else Glass.Danger,
+                    fontWeight = FontWeight.Bold)
+            }
+        } else {
+            Text("›", color = Glass.TextMuted, fontSize = 18.sp)
+        }
+    }
+    if (e.aiBusy == "inpaint") {
+        LinearProgressIndicator(
+            progress = { e.aiProgress ?: 0f },
+            modifier = Modifier.fillMaxWidth().height(3.dp),
+            color = Glass.Accent, trackColor = Glass.SurfaceRaised)
+        Spacer(Modifier.height(6.dp))
     }
     HairlineDivider()
     Spacer(Modifier.height(8.dp))
@@ -787,9 +845,12 @@ private fun EraseOverlay(vm: CameraViewModel, e: EditorUiState) {
                 verticalAlignment = Alignment.CenterVertically) {
                 TextAction("Batal") { vm.setEraseMode(false) }
                 if (e.aiBusy == "erase") {
-                    Text("Memproses ${((e.aiProgress ?: 0f) * 100).toInt()}%",
+                    Text(if (e.aiCancelling) "Membatalkan…"
+                        else "Memproses ${((e.aiProgress ?: 0f) * 100).toInt()}%",
                         color = Glass.TextSecondary, fontSize = 13.sp)
-                    TextAction("Batalkan") { vm.cancelAi() }
+                    TextAction("Batalkan", enabled = !e.aiCancelling) {
+                        vm.cancelAi()
+                    }
                 } else {
                     TextAction("Terapkan", selected = e.eraseStrokes.isNotEmpty(),
                         enabled = e.eraseStrokes.isNotEmpty()) { vm.applyErase() }

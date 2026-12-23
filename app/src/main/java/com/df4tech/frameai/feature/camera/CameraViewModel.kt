@@ -7,9 +7,12 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.df4tech.frameai.core.camera.LowLightLogic
+import com.df4tech.frameai.core.camera.StackMath
 import com.df4tech.frameai.core.composition.CropEngine
 import com.df4tech.frameai.core.enhance.EnhanceEngine
 import com.df4tech.frameai.core.enhance.EnhancePlanner
+import com.df4tech.frameai.core.enhance.PreviewCacheKey
 import com.df4tech.frameai.core.enhance.ColorIntelligenceEngine
 import com.df4tech.frameai.core.enhance.ColorRecommendation
 import com.df4tech.frameai.core.storage.PhotoStore
@@ -26,6 +29,7 @@ import com.df4tech.frameai.data.ModelManager
 import com.df4tech.frameai.data.ModelStatus
 import com.df4tech.frameai.domain.*
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -42,9 +46,16 @@ data class CameraUiState(
     val lastPhoto: Uri? = null,
     val error: String? = null,
     val openCvReady: Boolean = false,
+    /** v1.5.6 Adaptif cahaya-rendah aktif otomatis (bukan mode manual). */
+    val adaptiveActive: Boolean = false,
+    val adaptiveScore: Float = 0f,
+    /** Label progress penumpukan adaptif untuk island, null bila idle. */
+    val adaptiveProgress: String? = null,
 )
 
 data class EditorUiState(
+    /** v1.5.9 id sesi editor; naik tiap foto baru dibuka. */
+    val sessionId: Int = 0,
     val open: Boolean = false,
     val loading: Boolean = false,
     val sourceUri: Uri? = null,
@@ -69,6 +80,8 @@ data class EditorUiState(
     val aiBusy: String? = null,
     /** 0..1 progress of the running AI feature, null when idle. */
     val aiProgress: Float? = null,
+    /** Batal tapped, waiting for the current tile/call to stop. */
+    val aiCancelling: Boolean = false,
     /** LaMa brush mode: coret di atas foto hasil crop. */
     val eraseMode: Boolean = false,
     val eraseStrokes: List<AiMath.Stroke> = emptyList(),
@@ -81,6 +94,8 @@ data class EditorUiState(
     val aiExposureOffset: Float = 0f,
     val aiColorOffset: Float = 0f,
     val aiContrastOffset: Float = 0f,
+    /** v1.5.6 slider Detail 0..1 di Warna (default terukur 0,55). */
+    val detailAmount: Float = 0.55f,
     val saving: Boolean = false,
     val saved: SavedPhoto? = null,
     val message: String? = null,
@@ -106,7 +121,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     private val _settings = MutableStateFlow(AppSettingsState())
     val settings: StateFlow<AppSettingsState> = _settings
     @Volatile private var thermalPolicy = ThermalPolicy(1200, 200, true)
-    // Preview/result cache: key = crop+preset+intensity bucket+platform.
+    // Preview/result cache: key = sesi+uri+crop+preset+bucket parameter.
+    // Tanpa sesi/uri, foto baru mengambil bitmap hasil foto sebelumnya.
     private val previewCache = android.util.LruCache<String, Bitmap>(12)
     val modelManager = ModelManager(app)
     private val _models = MutableStateFlow<List<ModelStatus>>(emptyList())
@@ -126,13 +142,20 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         modelCancel = false
         _modelDownload.value = model.id + "|0"
         modelJob = viewModelScope.launch(Dispatchers.Default) {
-            val (_, msg) = modelManager.download(model,
-                isCancelled = { modelCancel }) { prog ->
-                _modelDownload.value = model.id + "|" + prog
+            var msg = "Unduhan gagal"
+            try {
+                msg = modelManager.download(model,
+                    isCancelled = { modelCancel }) { prog ->
+                    _modelDownload.value = model.id + "|" + prog
+                }.second
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) { /* msg stays honest */ }
+            finally {
+                _modelDownload.value = null
+                _editor.update { it.copy(message = msg) }
+                refreshModels()
             }
-            _modelDownload.value = null
-            _editor.update { it.copy(message = msg) }
-            refreshModels()
         }
     }
 
@@ -145,6 +168,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         if (modelJob?.isActive == true) return
         modelCancel = false
         modelJob = viewModelScope.launch(Dispatchers.Default) {
+          try {
             val missing = modelManager.statuses().filter { !it.installed }.map { it.model }
             if (missing.isEmpty()) {
                 _editor.update { it.copy(message = "Semua model terpasang") }
@@ -164,16 +188,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 results.add(if (ok) "${model.label}: terpasang" else msg)
                 refreshModels()
             }
-            _modelDownload.value = null
             _editor.update { it.copy(message = "Selesai — " +
                 results.joinToString("; ")) }
+          } catch (ce: CancellationException) {
+            throw ce
+          } catch (_: Throwable) {
+            _editor.update { it.copy(message = "Unduhan gagal") }
+          } finally {
+            _modelDownload.value = null
             refreshModels()
+          }
         }
     }
     fun cancelModelDownload() { modelCancel = true }
     fun deleteModel(id: String) {
         viewModelScope.launch(Dispatchers.Default) {
-            val ok = modelManager.delete(id)
+            val ok = try { modelManager.delete(id) } catch (_: Throwable) { false }
             _editor.update { it.copy(message = if (ok) "Model dihapus" else "Model tidak ditemukan") }
             refreshModels()
         }
@@ -233,6 +263,70 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun setError(msg: String?) = _state.update { it.copy(error = msg) }
     fun setLastPhoto(uri: Uri?) = _state.update { it.copy(lastPhoto = uri) }
 
+    // ---- v1.5.6 Adaptif cahaya-rendah otomatis ----
+    private val lowLight = LowLightLogic.StateMachine()
+    @Volatile private var lastLuma: Float? = null
+    @Volatile private var lastIso: Int? = null
+    @Volatile private var lastExposureMs: Float? = null
+    @Volatile private var lastLux: Float? = null
+    @Volatile private var adaptiveCancel = false
+
+    fun setHorizonAssist(on: Boolean) {
+        viewModelScope.launch {
+            try { settingsStore.setHorizonAssist(on) } catch (_: Throwable) {}
+        }
+    }
+
+    fun setPreviewStabilize(on: Boolean) {
+        viewModelScope.launch {
+            try { settingsStore.setPreviewStabilize(on) } catch (_: Throwable) {}
+        }
+    }
+
+    fun setAdaptiveLowLight(on: Boolean) {
+        viewModelScope.launch {
+            try { settingsStore.setAdaptiveLowLight(on) } catch (_: Throwable) {}
+        }
+        if (!on) {
+            lowLight.reset()
+            _state.update { it.copy(adaptiveActive = false, adaptiveScore = 0f) }
+        }
+    }
+
+    fun onExposureSample(iso: Int?, exposureMs: Float?) {
+        if (iso != null) lastIso = iso
+        if (exposureMs != null) lastExposureMs = exposureMs
+        evaluateLowLight()
+    }
+
+    fun setAmbientLux(lux: Float?) {
+        lastLux = lux
+        evaluateLowLight()
+    }
+
+    private fun evaluateLowLight() {
+        if (!_settings.value.adaptiveLowLight || _editor.value.open) {
+            if (_state.value.adaptiveActive)
+                _state.update { it.copy(adaptiveActive = false) }
+            return
+        }
+        val active = lowLight.onSample(LowLightLogic.Sample(
+            atMs = System.currentTimeMillis(), luma = lastLuma,
+            iso = lastIso, exposureMs = lastExposureMs, lux = lastLux))
+        _state.update {
+            it.copy(adaptiveActive = active, adaptiveScore = lowLight.score)
+        }
+    }
+
+    fun cancelAdaptive() { adaptiveCancel = true }
+    fun beginAdaptive(): Int {
+        adaptiveCancel = false
+        return LowLightLogic.frameCount(_state.value.adaptiveScore)
+    }
+    fun adaptiveCancelled(): Boolean = adaptiveCancel
+    fun setAdaptiveProgress(label: String?) =
+        _state.update { it.copy(adaptiveProgress = label) }
+
     /** Light live analysis: only the single subject point, nothing to follow. */
     val analyzer = ImageAnalysis.Analyzer { proxy: ImageProxy ->
         val now = System.currentTimeMillis()
@@ -248,6 +342,29 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun analyzeLive(proxy: ImageProxy) {
+        // Luminansi rerata bidang Y (sampel kasar) untuk Adaptif.
+        try {
+            val plane = proxy.planes[0]
+            val buf = plane.buffer.duplicate()
+            var sum = 0L; var count = 0
+            var y = 0
+            while (y < proxy.height) {
+                var x = 0
+                val rowBase = y * plane.rowStride
+                while (x < proxy.width) {
+                    val idx = rowBase + x * plane.pixelStride
+                    if (idx < buf.limit()) {
+                        sum += buf.get(idx).toInt() and 0xFF; count++
+                    }
+                    x += 16
+                }
+                y += 16
+            }
+            if (count > 0) {
+                lastLuma = (sum.toFloat() / count) / 255f
+                evaluateLowLight()
+            }
+        } catch (_: Throwable) { /* sinyal opsional */ }
         val mediaImage = proxy.image ?: return
         val rotation = proxy.imageInfo.rotationDegrees
         val input = InputImage.fromMediaImage(mediaImage, rotation)
@@ -274,7 +391,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun openEditor(uri: Uri) {
         val gen = editorGeneration.incrementAndGet()
         editorJob?.cancel()
-        _editor.update { EditorUiState(open = true, loading = true, sourceUri = uri) }
+        previewJob?.cancel()
+        previewGeneration.incrementAndGet()
+        // Sesi baru: cache pratinjau sesi lama tidak boleh bocor.
+        previewCache.evictAll()
+        _editor.update { EditorUiState(sessionId = gen, open = true,
+            loading = true, sourceUri = uri) }
         editorJob = viewModelScope.launch(Dispatchers.Default) {
             val app = getApplication<Application>()
             // The editor may open before the init launched in init{} lands;
@@ -314,6 +436,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             if (!applied) { bmp.recycle(); return@launch }
             refreshPreview()
         }
+        // v1.5.2: a detector/extract failure must not leave the editor
+        // on a loading spinner forever (same stuck-state class).
+        editorJob?.invokeOnCompletion { cause ->
+            if (cause != null && cause !is CancellationException &&
+                gen == editorGeneration.get()) {
+                _editor.update {
+                    if (it.loading) it.copy(loading = false,
+                        message = "Foto tidak bisa dibuka") else it
+                }
+            }
+        }
     }
 
     fun closeEditor() {
@@ -323,6 +456,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         editorJob?.cancel()
         previewJob?.cancel()
         previewGeneration.incrementAndGet()
+        previewCache.evictAll()
         val old = _editor.value
         _editor.value = EditorUiState()
         old.previewBitmap?.recycle()
@@ -357,7 +491,20 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var aiCancel = false
     private var aiJob: Job? = null
 
-    fun cancelAi() { aiCancel = true }
+    /**
+     * Batal: flag the engine (checked between tiles / before fallback)
+     * and say so immediately, so the button visibly works even while
+     * the tile in flight finishes. State is cleared in the run's
+     * finally block, whatever happens.
+     */
+    fun cancelAi() {
+        if (_editor.value.aiBusy == null) return
+        aiCancel = true
+        _editor.update {
+            if (it.aiBusy != null) it.copy(aiCancelling = true, message = "Membatalkan…")
+            else it
+        }
+    }
 
     fun clearAiResult() {
         _editor.update { it.copy(aiResult = null, saved = null,
@@ -389,112 +536,353 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
         aiCancel = false
         _editor.update { it.copy(aiBusy = kind, aiProgress = 0f,
-            message = "$label…") }
+            aiCancelling = false, message = "$label…") }
         val gen = editorGeneration.get()
         aiJob = viewModelScope.launch(Dispatchers.Default) {
-            val cropped = EnhanceEngine.cropAndEnhance(bmp, crop, currentParams(f, e))
-            var note = ""
+            var cropped: Bitmap? = null
+            var work: Bitmap? = null
             var out: Bitmap? = null
-            if (cropped == null) {
-                note = "Crop tidak bisa disiapkan"
-            } else {
-                // Working copy capped for RAM; upscale keeps its own cap.
-                val work = if (kind == "upscale" || kind == "inpaint") cropped
-                    else capWork(cropped)
-                val cappedNote = if (work !== cropped)
-                    " (dibatasi ${OnnxModels.MAX_WORK_LONG}px)" else ""
-                val progress: (Float) -> Unit = { p ->
-                    _editor.update { cur ->
-                        if (cur.aiBusy == kind) cur.copy(aiProgress = p) else cur
-                    }
-                }
-                when (kind) {
-                    "upscale" -> {
-                        val file = modelFile("realesrgan-x4v3")
-                        val ai = file?.let { OnnxUpscale.upscale(it, cropped) }
-                        if (ai != null) { note = "Upscale AI selesai (Real-ESRGAN)"; out = ai }
-                        else {
-                            note = if (file == null)
-                                "Upscale 2x (OpenCV) — unduh Real-ESRGAN untuk AI"
-                            else "Upscale 2x (OpenCV) — model gagal jalan"
-                            out = OfflineEngine.upscale2x(cropped)
+            var note = ""
+            // v1.5.2: try/catch/finally around everything. Before, an
+            // exception/OOM outside the engines' own catches left
+            // aiBusy set forever: progress stuck at 0%, Batal and
+            // Simpan dead until the editor was closed.
+            var fullSrc: Bitmap? = null
+            try {
+                // v1.5.6: AI bekerja dari crop resolusi penuh (cap
+                // 6000), bukan bitmap editor 1600px yang membuang
+                // detail sebelum model/fallback berjalan.
+                val srcBmp = e.sourceUri?.let { uri ->
+                    PhotoStore.loadBitmap(getApplication(), uri, maxDim = 6000)
+                }?.also { fullSrc = it } ?: bmp
+                cropped = EnhanceEngine.cropAndEnhance(srcBmp, crop, currentParams(f, e))
+                if (cropped == null) {
+                    note = "Crop tidak bisa disiapkan"
+                } else if (aiCancel) {
+                    note = "$label dibatalkan"
+                } else {
+                    // Working copy capped for RAM; upscale keeps its own cap.
+                    val w = if (kind == "upscale" || kind == "inpaint") cropped
+                        else capWork(cropped)
+                    work = w
+                    val cappedNote = if (w !== cropped)
+                        " (dibatasi ${OnnxModels.MAX_WORK_LONG}px)" else ""
+                    val progress: (Float) -> Unit = { p ->
+                        _editor.update { cur ->
+                            if (cur.aiBusy == kind) cur.copy(aiProgress = p) else cur
                         }
                     }
-                    "denoise" -> {
-                        val file = modelFile("scunet")
-                        val r = file?.let {
-                            OnnxModels.denoise(it, work, { aiCancel }, progress)
+                    when (kind) {
+                        "upscale" -> {
+                            val file = modelFile("realesrgan-x4v3")
+                            val r = file?.let {
+                                OnnxUpscale.upscale(it, cropped, { aiCancel }, progress)
+                            }
+                            when (AiMath.upscaleAction(
+                                cancelled = aiCancel || r?.cancelled == true,
+                                aiOk = r?.bitmap != null)) {
+                                AiMath.UpscaleAction.USE_AI -> {
+                                    out = r?.bitmap
+                                    note = "Upscale AI selesai (Real-ESRGAN) • " +
+                                        "${r?.outputW}×${r?.outputH}" +
+                                        if (r?.capped == true)
+                                            " (dibatasi ${AiMath.UPSCALE_MAX_OUTPUT}px)"
+                                        else ""
+                                }
+                                AiMath.UpscaleAction.CANCELLED -> {
+                                    r?.bitmap?.recycle()
+                                    note = "Upscale dibatalkan"
+                                }
+                                AiMath.UpscaleAction.FALLBACK -> {
+                                    note = if (file == null)
+                                        "Upscale 2x (OpenCV) — unduh Real-ESRGAN untuk AI"
+                                    else "Upscale 2x (OpenCV) — ${r?.note}"
+                                    out = OfflineEngine.upscale2x(cropped)
+                                    if (out == null) note = "Upscale gagal"
+                                }
+                            }
                         }
-                        if (r?.bitmap != null) {
-                            note = "Denoise AI selesai (SCUNet)$cappedNote"; out = r.bitmap
-                        } else if (r?.note == "Dibatalkan") {
-                            note = "Denoise dibatalkan"
-                        } else {
-                            note = if (file == null)
-                                "Denoise selesai (OpenCV) — unduh SCUNet untuk AI"
-                            else "Denoise selesai (OpenCV) — ${r?.note}"
-                            out = OfflineEngine.denoiseStrong(work)
-                        }
-                    }
-                    "deblur" -> {
-                        val file = modelFile("nafnet")
-                        val r = file?.let {
-                            OnnxModels.deblur(it, work, { aiCancel }, progress)
-                        }
-                        if (r?.bitmap != null) {
-                            note = "Deblur AI selesai (NAFNet)$cappedNote"; out = r.bitmap
-                        } else if (r?.note == "Dibatalkan") {
-                            note = "Deblur dibatalkan"
-                        } else {
-                            note = if (file == null)
-                                "Deblur OpenCV selesai — unduh NAFNet untuk AI"
-                            else "Deblur OpenCV selesai — ${r?.note}"
-                            out = OfflineEngine.sharpenLight(work)
-                        }
-                    }
-                    "colorize" -> {
-                        val file = modelFile("ddcolor-tiny")
-                        if (file == null) {
-                            note = "Unduh DDColor dulu untuk colorize"
-                        } else {
-                            val r = OnnxModels.colorize(file, work, { aiCancel }, progress)
-                            if (r.bitmap != null) {
-                                note = "Colorize AI selesai (DDColor)$cappedNote"
+                        "denoise" -> {
+                            val file = modelFile("scunet")
+                            val r = file?.let {
+                                OnnxModels.denoise(it, w, { aiCancel }, progress)
+                            }
+                            if (r?.bitmap != null) {
+                                note = "Denoise AI selesai (SCUNet)$cappedNote"
                                 out = r.bitmap
-                            } else note = if (r.note == "Dibatalkan")
-                                "Colorize dibatalkan" else "Colorize gagal — ${r.note}"
+                            } else if (r?.note == "Dibatalkan" || aiCancel) {
+                                note = "Denoise dibatalkan"
+                            } else {
+                                note = if (file == null)
+                                    "Denoise selesai (OpenCV) — unduh SCUNet untuk AI"
+                                else "Denoise selesai (OpenCV) — ${r?.note}"
+                                out = OfflineEngine.denoiseStrong(w)
+                                if (out == null) note = "Denoise gagal"
+                            }
                         }
-                    }
-                    "inpaint" -> {
-                        val d = OfflineEngine.edgeDistractors(e.subjects, e.primary)
-                            .firstOrNull()
-                        if (d == null) note = "Tidak ada pengganggu di tepi"
-                        else {
-                            val local = NormRect(
-                                ((d.box.left - crop.left) / crop.width).coerceIn(0f, 1f),
-                                ((d.box.top - crop.top) / crop.height).coerceIn(0f, 1f),
-                                ((d.box.right - crop.left) / crop.width).coerceIn(0f, 1f),
-                                ((d.box.bottom - crop.top) / crop.height).coerceIn(0f, 1f))
-                            note = "Pengganggu dihapus (OpenCV)"
-                            out = OfflineEngine.inpaintBox(cropped, local)
+                        "deblur" -> {
+                            val file = modelFile("nafnet")
+                            val r = file?.let {
+                                OnnxModels.deblur(it, w, { aiCancel }, progress)
+                            }
+                            if (r?.bitmap != null) {
+                                note = "Deblur AI selesai (NAFNet)$cappedNote"
+                                out = r.bitmap
+                            } else if (r?.note == "Dibatalkan" || aiCancel) {
+                                note = "Deblur dibatalkan"
+                            } else {
+                                note = if (file == null)
+                                    "Deblur OpenCV selesai — unduh NAFNet untuk AI"
+                                else "Deblur OpenCV selesai — ${r?.note}"
+                                out = OfflineEngine.sharpenLight(w)
+                                if (out == null) note = "Deblur gagal"
+                            }
                         }
+                        "colorize" -> {
+                            val file = modelFile("ddcolor-tiny")
+                            if (file == null) {
+                                note = "Unduh DDColor dulu untuk colorize"
+                            } else {
+                                val r = OnnxModels.colorize(
+                                    file, w, { aiCancel }, progress)
+                                if (r.bitmap != null) {
+                                    note = "Colorize AI selesai (DDColor)$cappedNote"
+                                    out = r.bitmap
+                                } else note = if (r.note == "Dibatalkan" || aiCancel)
+                                    "Colorize dibatalkan"
+                                else "Colorize gagal — ${r.note}"
+                            }
+                        }
+                        "inpaint" -> {
+                            // Single OpenCV call, no tiles: staged progress,
+                            // cancel honored before it starts and its result
+                            // discarded if Batal lands while it runs.
+                            val d = OfflineEngine.edgeDistractors(e.subjects, e.primary)
+                                .firstOrNull()
+                            if (d == null) note = "Tidak ada pengganggu di tepi"
+                            else if (aiCancel) note = "Hapus pengganggu dibatalkan"
+                            else {
+                                progress(0.5f)
+                                val local = NormRect(
+                                    ((d.box.left - crop.left) / crop.width).coerceIn(0f, 1f),
+                                    ((d.box.top - crop.top) / crop.height).coerceIn(0f, 1f),
+                                    ((d.box.right - crop.left) / crop.width).coerceIn(0f, 1f),
+                                    ((d.box.bottom - crop.top) / crop.height).coerceIn(0f, 1f))
+                                val res = OfflineEngine.inpaintBox(cropped, local)
+                                if (aiCancel) {
+                                    res?.recycle()
+                                    note = "Hapus pengganggu dibatalkan"
+                                } else {
+                                    note = if (res != null)
+                                        "Pengganggu dihapus (OpenCV)"
+                                    else "Hapus pengganggu gagal"
+                                    out = res
+                                }
+                            }
+                        }
+                        else -> note = "Fitur tidak dikenal"
                     }
-                    else -> note = "Fitur tidak dikenal"
                 }
-                if (work !== cropped && work !== out) work.recycle()
-            }
-            if (cropped != null && cropped !== bmp && cropped !== out) cropped.recycle()
-            _editor.update { cur ->
-                when {
-                    gen != editorGeneration.get() || !cur.open -> cur
-                    out != null -> cur.copy(aiBusy = null, aiProgress = null,
-                        aiResult = out, saved = null, message = note)
-                    else -> cur.copy(aiBusy = null, aiProgress = null,
-                        message = note.ifBlank { "Gagal diproses" })
+            } catch (ce: CancellationException) {
+                out?.recycle(); out = null
+                note = "$label dibatalkan"
+                throw ce
+            } catch (t: Throwable) {
+                out?.recycle(); out = null
+                note = "$label gagal — " +
+                    (t.message?.take(80) ?: t.javaClass.simpleName)
+            } finally {
+                if (fullSrc != null && fullSrc !== bmp && fullSrc !== cropped &&
+                    fullSrc !== out) fullSrc?.recycle()
+                if (work != null && work !== cropped && work !== out) work.recycle()
+                if (cropped != null && cropped !== bmp && cropped !== out)
+                    cropped.recycle()
+                var applied = false
+                _editor.update { cur ->
+                    // Frame/params changed while AI ran: the result
+                    // belongs to the old frame — discarding it beats
+                    // saving the wrong photo (same guard as saveResult).
+                    val stale = cur.activeCrop != crop ||
+                        cur.detailAmount != e.detailAmount ||
+                        cur.intensity != e.intensity || cur.preset != e.preset ||
+                        cur.aspect != e.aspect ||
+                        cur.selectedStyle != e.selectedStyle
+                    if (gen == editorGeneration.get() && cur.open && !stale) {
+                        applied = true
+                        if (out != null) cur.copy(aiBusy = null, aiProgress = null,
+                            aiCancelling = false, aiResult = out, saved = null,
+                            message = note)
+                        else cur.copy(aiBusy = null, aiProgress = null,
+                            aiCancelling = false,
+                            message = note.ifBlank { "Gagal diproses" })
+                    } else if (gen == editorGeneration.get() && cur.open) {
+                        cur.copy(aiBusy = null, aiProgress = null,
+                            aiCancelling = false,
+                            message = if (out != null)
+                                "Frame berubah — hasil AI dibuang" else note)
+                    } else cur
                 }
+                if (!applied) out?.recycle()
             }
         }
     }
+
+
+    /**
+     * v1.5.6 penumpukan Adaptif: selaraskan burst (geser integer dari
+     * bidang kecil), rata-rata berbobot float menekan noise tanpa
+     * mengaburkan tekstur selaras. Frame goyang ditolak; <2 frame
+     * selaras = fallback frame tunggal tertajam, pesan jujur.
+     * Frame antara dihapus; hasil tersimpan Pictures/LARAS.
+     * Kembalikan (uri hasil, catatan) atau (null, alasan).
+     */
+    suspend fun stackBurst(uris: List<Uri>): Pair<Uri?, String> =
+        withContext(Dispatchers.Default) {
+            val app = getApplication<Application>()
+            if (uris.isEmpty()) return@withContext null to "Tidak ada frame"
+            if (uris.size == 1) return@withContext uris[0] to "Satu frame"
+            setAdaptiveProgress("Adaptif · menumpuk ${uris.size} frame")
+            val bitmaps = mutableListOf<Bitmap>()
+            try {
+                for (uri in uris) {
+                    if (adaptiveCancel) break
+                    PhotoStore.loadBitmap(app, uri, maxDim = 6000)
+                        ?.let { bitmaps += it }
+                }
+                if (bitmaps.size < 2) {
+                    return@withContext uris[0] to
+                        "Adaptif gagal membaca frame — memakai jepret tunggal"
+                }
+                OpenCvInit.init()
+                val ref = bitmaps[0]
+                // Bidang luminansi kecil untuk estimasi geser.
+                fun smallPlane(b: Bitmap): Triple<FloatArray, Int, Int> {
+                    val scale = 320f / maxOf(b.width, b.height)
+                    val w = (b.width * scale).toInt().coerceAtLeast(8)
+                    val h = (b.height * scale).toInt().coerceAtLeast(8)
+                    val small = Bitmap.createScaledBitmap(b, w, h, true)
+                    val px = IntArray(w * h)
+                    small.getPixels(px, 0, w, 0, 0, w, h)
+                    if (small !== b) small.recycle()
+                    val plane = FloatArray(w * h) { i ->
+                        val c = px[i]
+                        0.299f * ((c shr 16) and 0xFF) +
+                            0.587f * ((c shr 8) and 0xFF) +
+                            0.114f * (c and 0xFF)
+                    }
+                    return Triple(plane, w, h)
+                }
+                val (refPlane, sw, sh) = smallPlane(ref)
+                val scaleToFull = ref.width.toFloat() / sw
+                val accepted = mutableListOf<Pair<Bitmap, Pair<Int, Int>>>()
+                accepted += ref to (0 to 0)
+                for (b in bitmaps.drop(1)) {
+                    if (adaptiveCancel) break
+                    if (b.width != ref.width || b.height != ref.height) continue
+                    val (plane, pw, ph) = smallPlane(b)
+                    if (pw != sw || ph != sh) continue
+                    val shift = StackMath.estimateShift(refPlane, plane, sw, sh)
+                        ?: continue // goyang: tolak frame ini
+                    accepted += b to ((shift.first * scaleToFull).toInt() to
+                        (shift.second * scaleToFull).toInt())
+                }
+                if (accepted.size < 2 || adaptiveCancel) {
+                    // Fallback: frame tertajam tunggal, sisanya dihapus.
+                    var bestIdx = 0; var bestSharp = -1f
+                    bitmaps.forEachIndexed { i, b ->
+                        val sharp = try {
+                            ImageFeatureExtractor.extract(b).sharpness
+                        } catch (_: Throwable) { 0f }
+                        if (sharp > bestSharp) { bestSharp = sharp; bestIdx = i }
+                    }
+                    uris.forEachIndexed { i, uri ->
+                        if (i != bestIdx) try {
+                            app.contentResolver.delete(uri, null, null)
+                        } catch (_: Throwable) {}
+                    }
+                    return@withContext uris[bestIdx] to
+                        if (adaptiveCancel) "Adaptif dibatalkan — memakai satu frame"
+                        else "Terlalu goyang untuk ditumpuk — memakai frame tertajam"
+                }
+                // Rata-rata berbobot float via OpenCV.
+                val stacked: Bitmap? = if (OpenCvInit.ready) {
+                    try {
+                        val acc = org.opencv.core.Mat(
+                            ref.height, ref.width, org.opencv.core.CvType.CV_32FC3,
+                            org.opencv.core.Scalar(0.0, 0.0, 0.0))
+                        var totalW = 0.0
+                        for ((b, shift) in accepted) {
+                            val rgba = org.opencv.core.Mat()
+                            val bgr = org.opencv.core.Mat()
+                            val shifted = org.opencv.core.Mat()
+                            val f = org.opencv.core.Mat()
+                            try {
+                                org.opencv.android.Utils.bitmapToMat(b, rgba)
+                                org.opencv.imgproc.Imgproc.cvtColor(rgba, bgr,
+                                    org.opencv.imgproc.Imgproc.COLOR_RGBA2BGR)
+                                val m = org.opencv.core.Mat(2, 3,
+                                    org.opencv.core.CvType.CV_64FC1)
+                                // Geser balik: konten img bergeser
+                                // (dx,dy) terhadap ref, warp -dx,-dy.
+                                m.put(0, 0, 1.0, 0.0, -shift.first.toDouble(),
+                                    0.0, 1.0, -shift.second.toDouble())
+                                org.opencv.imgproc.Imgproc.warpAffine(bgr, shifted, m,
+                                    org.opencv.core.Size(ref.width.toDouble(),
+                                        ref.height.toDouble()),
+                                    org.opencv.imgproc.Imgproc.INTER_LINEAR,
+                                    org.opencv.core.Core.BORDER_REPLICATE,
+                                    org.opencv.core.Scalar(0.0, 0.0, 0.0))
+                                m.release()
+                                shifted.convertTo(f, org.opencv.core.CvType.CV_32FC3)
+                                val wgt = if (b === ref) 1.0 else 0.9
+                                org.opencv.core.Core.addWeighted(
+                                    acc, 1.0, f, wgt, 0.0, acc)
+                                totalW += wgt
+                            } finally {
+                                rgba.release(); bgr.release()
+                                shifted.release(); f.release()
+                            }
+                        }
+                        org.opencv.core.Core.multiply(acc,
+                            org.opencv.core.Scalar.all(1.0 / totalW), acc)
+                        val out8 = org.opencv.core.Mat()
+                        acc.convertTo(out8, org.opencv.core.CvType.CV_8UC3)
+                        val outRgba = org.opencv.core.Mat()
+                        org.opencv.imgproc.Imgproc.cvtColor(out8, outRgba,
+                            org.opencv.imgproc.Imgproc.COLOR_BGR2RGBA)
+                        val out = Bitmap.createBitmap(ref.width, ref.height,
+                            Bitmap.Config.ARGB_8888)
+                        org.opencv.android.Utils.matToBitmap(outRgba, out)
+                        acc.release(); out8.release(); outRgba.release()
+                        out
+                    } catch (_: Throwable) { null }
+                } else null
+                if (stacked == null) {
+                    return@withContext uris[0] to
+                        "Penumpukan gagal — memakai jepret tunggal"
+                }
+                val saved = PhotoStore.saveJpeg(app, stacked,
+                    "LARAS Adaptif cahaya rendah ${accepted.size} frame")
+                stacked.recycle()
+                if (saved == null) {
+                    return@withContext uris[0] to
+                        "Hasil tumpuk gagal disimpan — memakai jepret tunggal"
+                }
+                // Frame antara tidak lagi dibutuhkan.
+                uris.forEach { uri ->
+                    try { app.contentResolver.delete(uri, null, null) }
+                    catch (_: Throwable) {}
+                }
+                saved.uri to "Adaptif · ${accepted.size} frame ditumpuk"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                uris[0] to "Adaptif gagal — memakai jepret tunggal"
+            } finally {
+                bitmaps.forEach { try { it.recycle() } catch (_: Throwable) {} }
+                setAdaptiveProgress(null)
+            }
+        }
 
     /** Downscale a working copy so the long side fits the AI cap. */
     private fun capWork(bmp: Bitmap): Bitmap {
@@ -540,40 +928,83 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
         aiCancel = false
         _editor.update { it.copy(aiBusy = "erase", aiProgress = 0f,
-            message = "Hapus objek…") }
+            aiCancelling = false, message = "Hapus objek…") }
         val gen = editorGeneration.get()
         val strokes = e.eraseStrokes
         aiJob = viewModelScope.launch(Dispatchers.Default) {
-            val cropped = EnhanceEngine.cropAndEnhance(bmp, crop, currentParams(f, e))
-            var note = ""
+            var cropped: Bitmap? = null
+            var work: Bitmap? = null
             var out: Bitmap? = null
-            if (cropped == null) {
-                note = "Crop tidak bisa disiapkan"
-            } else {
-                val work = capWork(cropped)
-                val mask = AiMath.rasterizeStrokes(strokes, work.width, work.height)
-                val r = OnnxModels.erase(file, work, mask, { aiCancel }) { p ->
-                    _editor.update { cur ->
-                        if (cur.aiBusy == "erase") cur.copy(aiProgress = p) else cur
+            var note = ""
+            // Same v1.5.2 guarantee as runAiFeature: aiBusy/aiProgress
+            // always reset, even on exception/OOM.
+            var fullSrc: Bitmap? = null
+            try {
+                // v1.5.6: AI bekerja dari crop resolusi penuh (cap
+                // 6000), bukan bitmap editor 1600px yang membuang
+                // detail sebelum model/fallback berjalan.
+                val srcBmp = e.sourceUri?.let { uri ->
+                    PhotoStore.loadBitmap(getApplication(), uri, maxDim = 6000)
+                }?.also { fullSrc = it } ?: bmp
+                cropped = EnhanceEngine.cropAndEnhance(srcBmp, crop, currentParams(f, e))
+                if (cropped == null) {
+                    note = "Crop tidak bisa disiapkan"
+                } else if (aiCancel) {
+                    note = "Hapus objek dibatalkan"
+                } else {
+                    val w = capWork(cropped)
+                    work = w
+                    val mask = AiMath.rasterizeStrokes(strokes, w.width, w.height)
+                    val r = OnnxModels.erase(file, w, mask, { aiCancel }) { p ->
+                        _editor.update { cur ->
+                            if (cur.aiBusy == "erase") cur.copy(aiProgress = p) else cur
+                        }
                     }
+                    if (r.bitmap != null) {
+                        note = "Objek dihapus (LaMa)" +
+                            if (w !== cropped)
+                                " (dibatasi ${OnnxModels.MAX_WORK_LONG}px)" else ""
+                        out = r.bitmap
+                    } else note = if (r.note == "Dibatalkan" || aiCancel)
+                        "Hapus objek dibatalkan" else "Hapus objek gagal — ${r.note}"
                 }
-                if (r.bitmap != null) {
-                    note = "Objek dihapus (LaMa)" +
-                        if (work !== cropped) " (dibatasi ${OnnxModels.MAX_WORK_LONG}px)" else ""
-                    out = r.bitmap
-                } else note = if (r.note == "Dibatalkan")
-                    "Hapus objek dibatalkan" else "Hapus objek gagal — ${r.note}"
-                if (work !== cropped && work !== out) work.recycle()
-            }
-            if (cropped != null && cropped !== bmp && cropped !== out) cropped.recycle()
-            _editor.update { cur ->
-                when {
-                    gen != editorGeneration.get() || !cur.open -> cur
-                    out != null -> cur.copy(aiBusy = null, aiProgress = null,
-                        aiResult = out, saved = null, eraseMode = false,
-                        eraseStrokes = emptyList(), message = note)
-                    else -> cur.copy(aiBusy = null, aiProgress = null, message = note)
+            } catch (ce: CancellationException) {
+                out?.recycle(); out = null
+                note = "Hapus objek dibatalkan"
+                throw ce
+            } catch (t: Throwable) {
+                out?.recycle(); out = null
+                note = "Hapus objek gagal — " +
+                    (t.message?.take(80) ?: t.javaClass.simpleName)
+            } finally {
+                if (fullSrc != null && fullSrc !== bmp && fullSrc !== cropped &&
+                    fullSrc !== out) fullSrc?.recycle()
+                if (work != null && work !== cropped && work !== out) work.recycle()
+                if (cropped != null && cropped !== bmp && cropped !== out)
+                    cropped.recycle()
+                var applied = false
+                _editor.update { cur ->
+                    val stale = cur.activeCrop != crop ||
+                        cur.detailAmount != e.detailAmount ||
+                        cur.intensity != e.intensity || cur.preset != e.preset ||
+                        cur.aspect != e.aspect ||
+                        cur.selectedStyle != e.selectedStyle
+                    if (gen == editorGeneration.get() && cur.open && !stale) {
+                        applied = true
+                        if (out != null) cur.copy(aiBusy = null, aiProgress = null,
+                            aiCancelling = false, aiResult = out, saved = null,
+                            eraseMode = false, eraseStrokes = emptyList(),
+                            message = note)
+                        else cur.copy(aiBusy = null, aiProgress = null,
+                            aiCancelling = false, message = note)
+                    } else if (gen == editorGeneration.get() && cur.open) {
+                        cur.copy(aiBusy = null, aiProgress = null,
+                            aiCancelling = false,
+                            message = if (out != null)
+                                "Frame berubah — hasil AI dibuang" else note)
+                    } else cur
                 }
+                if (!applied) out?.recycle()
             }
         }
     }
@@ -582,7 +1013,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val manual = PresetPlanner.apply(
             EnhancePlanner.plan(f, e.intensity), e.preset, f, e.intensity)
         val rec = e.colorRecommendation
-        if (!e.colorModeAi || rec == null) return manual
+        // Slider Detail user menang di kedua mode warna.
+        if (!e.colorModeAi || rec == null)
+            return manual.copy(detailAmount = e.detailAmount)
         // Jalur parameter AI di atas basis netral (bukan ditumpuk di atas
         // koreksi planner agar tidak dobel); sharpen/denoise/straighten
         // tetap dari planner karena statistik warna tidak mengukurnya.
@@ -601,7 +1034,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             exposureGain = (ai.exposureGain * (1f + e.aiExposureOffset)).coerceIn(0.5f, 1.9f),
             saturationGain = if (e.preset == EnhancePreset.MONO) 0f
                 else (ai.saturationGain * (1f + e.aiColorOffset)).coerceIn(0f, 1.8f),
-            contrastGain = (ai.contrastGain * (1f + e.aiContrastOffset)).coerceIn(0.8f, 1.3f))
+            contrastGain = (ai.contrastGain * (1f + e.aiContrastOffset)).coerceIn(0.8f, 1.3f),
+            detailAmount = e.detailAmount)
     }
 
     fun selectAspect(aspect: AspectChoice) {
@@ -612,6 +1046,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             e.primary, f, bmp.width.toFloat() / bmp.height, aspect)
         _editor.update { it.copy(aspect = aspect, candidates = candidates, manualCrop = null, saved = null, aiResult = null) }
         refreshPreview()
+    }
+
+    fun setDetailAmount(v: Float) {
+        _editor.update { it.copy(detailAmount = v.coerceIn(0f, 1f),
+            saved = null, aiResult = null) }
+        refreshPreview(debounceMs = 120)
     }
 
     fun setIntensity(v: Float) {
@@ -697,43 +1137,58 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val gen = previewGeneration.incrementAndGet()
         previewJob?.cancel()
         previewJob = viewModelScope.launch(Dispatchers.Default) {
-            if (debounceMs > 0) delay(debounceMs)
-            val e = _editor.value
-            val bmp = e.sourceBitmap ?: return@launch
-            val crop = e.activeCrop ?: return@launch
-            val f = e.features ?: return@launch
-            val params = currentParams(f, e)
-            val t0 = System.nanoTime()
-            // Preview on a downscaled copy (thermal-adaptive); export stays full-res.
-            val previewSrc = downscaleForPreview(bmp)
-            val cacheKey = listOf(crop.left, crop.top, crop.width, crop.height,
-                e.preset.name, e.colorModeAi,
-                (e.intensity * 20).toInt(),
-                (e.aiExposureOffset * 20).toInt(), (e.aiColorOffset * 20).toInt(),
-                (e.aiContrastOffset * 20).toInt(),
-                previewSrc.width).joinToString("|")
-            val cached = previewCache.get(cacheKey)
-            val enhanced = cached ?: EnhanceEngine.cropAndEnhance(previewSrc, crop, params)
-                ?.also { previewCache.put(cacheKey, it) }
-            val original = EnhanceEngine.cropBitmap(previewSrc, crop)
-            val ms = (System.nanoTime() - t0) / 1_000_000
-            if (previewSrc !== bmp) previewSrc.recycle()
-            // Cancellation cannot stop the OpenCV work above, so a stale
-            // job can finish after a newer one; only the latest generation
-            // may publish. Replaced bitmaps are NOT recycled here: the UI
-            // may still be drawing them on the main thread, and recycling
-            // from this background thread crashes with "trying to use a
-            // recycled bitmap". GC reclaims them.
-            var applied = false
-            _editor.update {
-                applied = false
-                if (gen == previewGeneration.get() && it.sourceBitmap === bmp) {
-                    applied = true
-                    it.copy(params = params, previewBitmap = enhanced,
-                        originalCropBitmap = original, previewMs = ms)
-                } else it
+            try {
+                if (debounceMs > 0) delay(debounceMs)
+                val e = _editor.value
+                val bmp = e.sourceBitmap ?: return@launch
+                val crop = e.activeCrop ?: return@launch
+                val f = e.features ?: return@launch
+                val params = currentParams(f, e)
+                val t0 = System.nanoTime()
+                // Preview on a downscaled copy (thermal-adaptive); export stays full-res.
+                val previewSrc = downscaleForPreview(bmp)
+                val cacheKey = PreviewCacheKey.build(
+                    sessionId = e.sessionId,
+                    sourceUri = e.sourceUri?.toString(),
+                    cropLeft = crop.left, cropTop = crop.top,
+                    cropWidth = crop.width, cropHeight = crop.height,
+                    presetName = e.preset.name,
+                    colorModeAi = e.colorModeAi,
+                    intensityBucket = (e.intensity * 20).toInt(),
+                    aiExposureBucket = (e.aiExposureOffset * 20).toInt(),
+                    aiColorBucket = (e.aiColorOffset * 20).toInt(),
+                    aiContrastBucket = (e.aiContrastOffset * 20).toInt(),
+                    detailBucket = (e.detailAmount * 20).toInt(),
+                    previewWidth = previewSrc.width)
+                val cached = previewCache.get(cacheKey)
+                val enhanced = cached ?: EnhanceEngine.cropAndEnhance(previewSrc, crop, params)
+                    ?.also { previewCache.put(cacheKey, it) }
+                val original = EnhanceEngine.cropBitmap(previewSrc, crop)
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                if (previewSrc !== bmp) previewSrc.recycle()
+                // Cancellation cannot stop the OpenCV work above, so a stale
+                // job can finish after a newer one; only the latest generation
+                // may publish. Replaced bitmaps are NOT recycled here: the UI
+                // may still be drawing them on the main thread, and recycling
+                // from this background thread crashes with "trying to use a
+                // recycled bitmap". GC reclaims them.
+                var applied = false
+                _editor.update {
+                    applied = false
+                    if (gen == previewGeneration.get() && it.sourceBitmap === bmp &&
+                        it.sessionId == e.sessionId && it.sourceUri == e.sourceUri) {
+                        applied = true
+                        it.copy(params = params, previewBitmap = enhanced,
+                            originalCropBitmap = original, previewMs = ms)
+                    } else it
+                }
+                if (!applied) { original?.recycle() } // enhanced may live in cache
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Preview failure keeps the previous frame; the
+                // editor must never crash on a slider drag.
             }
-            if (!applied) { original?.recycle() } // enhanced may live in cache
         }
     }
 
@@ -752,6 +1207,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     /** Full-resolution export: original stays untouched, result is a new file. */
     fun saveResult() {
         val e = _editor.value
+        // v1.5.2: never save silently while AI is running — the file
+        // would be the non-AI version (or compete for CPU/RAM with
+        // inference) while the user believes it is the AI result.
+        if (e.aiBusy != null) {
+            _editor.update {
+                it.copy(message = "Tunggu proses AI selesai atau batalkan dulu")
+            }
+            return
+        }
         val uri = e.sourceUri ?: return
         val crop = e.activeCrop ?: return
         val f = e.features ?: return
@@ -759,49 +1223,70 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val gen = editorGeneration.get()
         _editor.update { it.copy(saving = true, message = null) }
         viewModelScope.launch(Dispatchers.Default) {
-            val app = getApplication<Application>()
-            val ai = e.aiResult
-            val result = if (ai != null) {
-                // AI result is already the cropped, processed image.
-                try { ai.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
-            } else {
-                val full = PhotoStore.loadBitmap(app, uri, maxDim = 4096)
-                if (full == null) null else {
-                    val params = currentParams(f, e)
-                    val out = EnhanceEngine.cropAndEnhance(full, crop, params)
-                    if (out !== full) full.recycle()
-                    out
+            var saved: SavedPhoto? = null
+            var failNote: String? = null
+            // v1.5.2: saving always resets in finally. Before, an
+            // exception/OOM in load/enhance/save left saving=true
+            // forever and Simpan never worked again.
+            try {
+                val app = getApplication<Application>()
+                val ai = e.aiResult
+                val result = if (ai != null) {
+                    // AI result is already the cropped, processed image.
+                    try { ai.copy(Bitmap.Config.ARGB_8888, false) }
+                    catch (_: Throwable) { null }
+                } else {
+                    val full = PhotoStore.loadBitmap(app, uri, maxDim = 6000)
+                    if (full == null) null else {
+                        val params = currentParams(f, e)
+                        val outBmp = EnhanceEngine.cropAndEnhance(full, crop, params)
+                        if (outBmp !== full) full.recycle()
+                        outBmp
+                    }
                 }
-            }
-            val cand = e.selected
-            val description = "LARAS " + (if (e.aiResult != null) "AI " else "") +
-                "crop ${e.aspect.label} gaya ${e.selectedStyle.labelId} preset " +
-                e.preset.label +
-                (cand?.let { " skor ${it.score.toInt()}/100" } ?: "") +
-                " intensitas ${(e.intensity * 100).toInt()}%"
-            val saved = result?.let { PhotoStore.saveJpeg(app, it, description) }
-            result?.recycle()
-            withContext(Dispatchers.Main) {
-                if (saved != null) setLastPhoto(saved.uri)
-            }
-            _editor.update { cur ->
-                when {
-                    // Editor closed (or a different photo opened) while saving:
-                    // the file is saved, but do not resurrect state into it.
-                    !cur.open || cur.sourceUri != uri ||
-                        gen != editorGeneration.get() -> cur
-                    // Frame/intensity changed while saving: the saved file is
-                    // the old crop. Keep Simpan available for the new frame
-                    // instead of switching to Buka/Bagikan for the stale one.
-                    saved != null && (cur.activeCrop != crop ||
-                        cur.intensity != e.intensity || cur.aspect != e.aspect ||
-                        cur.selectedStyle != e.selectedStyle) ->
-                        cur.copy(saving = false, saved = null,
-                            message = "Frame berubah — simpan lagi")
-                    else -> cur.copy(saving = false, saved = saved,
-                        message = if (saved != null)
-                            "Tersimpan • ${saved.width}×${saved.height}"
-                        else "Gagal menyimpan")
+                val cand = e.selected
+                val description = "LARAS " + (if (e.aiResult != null) "AI " else "") +
+                    "crop ${e.aspect.label} gaya ${e.selectedStyle.labelId} preset " +
+                    e.preset.label +
+                    (cand?.let { " skor ${it.score.toInt()}/100" } ?: "") +
+                    " intensitas ${(e.intensity * 100).toInt()}%"
+                saved = try {
+                    result?.let { PhotoStore.saveJpeg(app, it, description) }
+                } finally {
+                    result?.recycle()
+                }
+                if (saved != null) {
+                    val s2 = saved
+                    withContext(Dispatchers.Main) { setLastPhoto(s2.uri) }
+                }
+            } catch (ce: CancellationException) {
+                failNote = "Simpan dibatalkan"
+                throw ce
+            } catch (t: Throwable) {
+                failNote = "Gagal menyimpan — " +
+                    (t.message?.take(80) ?: t.javaClass.simpleName)
+            } finally {
+                _editor.update { cur ->
+                    when {
+                        // Editor closed (or a different photo opened) while
+                        // saving: the file is saved, but do not resurrect
+                        // state into it (its own saving flag is separate).
+                        !cur.open || cur.sourceUri != uri ||
+                            gen != editorGeneration.get() -> cur
+                        // Frame/intensity changed while saving: the saved
+                        // file is the old crop. Keep Simpan available for
+                        // the new frame instead of switching to
+                        // Buka/Bagikan for the stale one.
+                        saved != null && (cur.activeCrop != crop ||
+                            cur.intensity != e.intensity || cur.aspect != e.aspect ||
+                            cur.selectedStyle != e.selectedStyle) ->
+                            cur.copy(saving = false, saved = null,
+                                message = "Frame berubah — simpan lagi")
+                        else -> cur.copy(saving = false, saved = saved,
+                            message = saved?.let {
+                                "Tersimpan • ${it.width}×${it.height}"
+                            } ?: failNote ?: "Gagal menyimpan")
+                    }
                 }
             }
         }

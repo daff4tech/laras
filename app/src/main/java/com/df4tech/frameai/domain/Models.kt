@@ -90,4 +90,7 @@ data class EnhanceParams(
     val vibranceAmount: Float = 0f,
     val curveAmount: Float = 0f,
     val splitToneAmount: Float = 0f,
+    // v1.5.6 detail adaptif 0..1 (slider Detail di Warna); mengangkat
+    // tekstur halus bergerbang noise, bukan unsharp lebar berhalo.
+    val detailAmount: Float = 0.55f,
 )

@@ -21,6 +21,12 @@ data class SavedPhoto(val uri: Uri, val width: Int, val height: Int, val bytes: 
  */
 object PhotoStore {
     const val ALBUM = "Pictures/LARAS"
+    /**
+     * v1.5.6: kualitas JPEG akhir 92->97. Rantai lama jepret 92 lalu
+     * simpan edit 92 = kompresi berlapis yang memakan detail halus;
+     * sekarang jepret 97 + satu kompresi akhir 97.
+     */
+    const val JPEG_QUALITY = 97
 
     /** Decode [uri] upright (EXIF honoured), long edge capped at [maxDim]. Null on failure. */
     fun loadBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap? {
@@ -115,7 +121,7 @@ object PhotoStore {
             }
             val target = uri ?: return saveLegacy(context, bitmap, name)
             val written = resolver.openOutputStream(target)?.use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
             } ?: false
             if (!written) throw IllegalStateException("compress gagal")
             if (Build.VERSION.SDK_INT >= 29) {
@@ -139,7 +145,7 @@ object PhotoStore {
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, name)
             FileOutputStream(file).use { out ->
-                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) return null
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) return null
             }
             if (file.length() == 0L) { file.delete(); return null }
             // A file:// URI cannot be opened/shared on API 24+

@@ -41,9 +41,9 @@ fun rememberReduceMotion(): Boolean {
 
 /** Spesifikasi motion v1.5.0 terpusat (spring spasial, tween fade). */
 object FrameMotion {
-    val navSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 320f)
-    val tabSpring = spring<Float>(dampingRatio = 0.95f, stiffness = 420f)
-    val panelSpring = spring<Float>(dampingRatio = 0.90f, stiffness = 380f)
+    val navSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 240f)
+    val tabSpring = spring<Float>(dampingRatio = 0.95f, stiffness = 260f)
+    val panelSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 220f)
     val revealTween = tween<Float>(durationMillis = 240)
     val fadeTween = tween<Float>(durationMillis = 200)
 }

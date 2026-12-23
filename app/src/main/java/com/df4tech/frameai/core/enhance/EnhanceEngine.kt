@@ -119,11 +119,13 @@ object EnhanceEngine {
             Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR)
             var work = bgr
 
-            // Denoise first (light, edge-preserving) so sharpening does not
-            // amplify noise.
+            // Denoise first (light, edge-preserving) so detail does not
+            // amplify noise. v1.5.6 sigma diturunkan tajam
+            // (18+30x -> 8+14x): bilateral lama menghaluskan tekstur
+            // halus daun/kain/tulisan, kalah detail dari kamera bawaan.
             if (p.denoiseStrength > 0.03f) {
                 val dst = track(Mat())
-                val sigma = 18.0 + 30.0 * p.denoiseStrength
+                val sigma = 8.0 + 14.0 * p.denoiseStrength
                 Imgproc.bilateralFilter(work, dst, 5, sigma, sigma)
                 work = dst
             }
@@ -227,12 +229,72 @@ object EnhanceEngine {
                 val merged = track(Mat()); Core.merge(toned, merged)
                 work = merged
             }
-            // Unsharp mask sharpening.
-            if (p.sharpenAmount > 0.03f) {
+            // v1.5.6 detail adaptif menggantikan unsharp lebar
+            // (sigma 2,2 berhalo, lemah di tekstur halus): detail
+            // radius ~1px diangkat bergerbang noise + pelindung
+            // bayangan/highlight + batas kontribusi (DetailMath,
+            // mask sama semua kanal agar warna tidak bergeser).
+            val detailAmount = maxOf(p.detailAmount, p.sharpenAmount * 0.7f)
+                .coerceIn(0f, 1f)
+            if (detailAmount > 0.03f) {
                 val blur = track(Mat())
-                Imgproc.GaussianBlur(work, blur, Size(0.0, 0.0), 2.2)
-                val dst = track(Mat())
-                Core.addWeighted(work, 1.0 + p.sharpenAmount, blur, -p.sharpenAmount.toDouble(), 0.0, dst)
+                Imgproc.GaussianBlur(work, blur, Size(0.0, 0.0), 1.0)
+                val detail = track(Mat())
+                Core.subtract(work, blur, detail) // CV_8UC3 jenuh di 0..
+                // Detail bertanda butuh float: hitung dari float.
+                val workF = track(Mat()); work.convertTo(workF, CvType.CV_32FC3)
+                val blurF = track(Mat()); blur.convertTo(blurF, CvType.CV_32FC3)
+                val detailF = track(Mat()); Core.subtract(workF, blurF, detailF)
+                val gray = track(Mat())
+                Imgproc.cvtColor(work, gray, Imgproc.COLOR_BGR2GRAY)
+                val grayF = track(Mat()); gray.convertTo(grayF, CvType.CV_32FC1)
+                val absDetail = track(Mat())
+                Imgproc.cvtColor(detail, absDetail, Imgproc.COLOR_BGR2GRAY)
+                // |detail| luminansi dari float agar tanda tidak hilang:
+                val detailGrayF = track(Mat())
+                run {
+                    val chans = ArrayList<Mat>(); Core.split(detailF, chans)
+                    // BGR -> luminansi 0,114/0,587/0,299.
+                    val acc = track(Mat(chans[0].rows(), chans[0].cols(),
+                        CvType.CV_32FC1, Scalar(0.0)))
+                    val wts = doubleArrayOf(0.114, 0.587, 0.299)
+                    chans.forEachIndexed { i, ch ->
+                        val part = track(Mat())
+                        Core.multiply(ch, Scalar(wts[i]), part)
+                        Core.add(acc, part, acc)
+                        ch.release()
+                    }
+                    Core.absdiff(acc, Scalar(0.0), detailGrayF)
+                }
+                // Mask gerbang: noiseGate * shadow * highlight (DetailMath).
+                fun ramp(src: Mat, lo: Double, hi: Double): Mat {
+                    val m = track(Mat())
+                    Core.subtract(src, Scalar(lo), m)
+                    Core.multiply(m, Scalar(1.0 / (hi - lo)), m)
+                    Core.min(m, Scalar(1.0), m)
+                    Core.max(m, Scalar(0.0), m)
+                    return m
+                }
+                val noiseGate = ramp(detailGrayF,
+                    DetailMath.NOISE_FLOOR.toDouble(),
+                    DetailMath.DETAIL_FULL.toDouble())
+                val shadow = ramp(grayF, 18.0, 60.0)
+                val highlightInv = track(Mat())
+                grayF.convertTo(highlightInv, CvType.CV_32FC1, -1.0, 252.0)
+                val highlight = ramp(highlightInv, 0.0, 28.0)
+                val mask = track(Mat())
+                Core.multiply(noiseGate, shadow, mask)
+                Core.multiply(mask, highlight, mask)
+                Core.multiply(mask, Scalar(1.6 * detailAmount), mask)
+                // Terapkan mask yang sama ke tiap kanal + batas halo.
+                val maskChans = listOf(mask, mask, mask)
+                val mask3 = track(Mat()); Core.merge(maskChans, mask3)
+                val contrib = track(Mat())
+                Core.multiply(detailF, mask3, contrib)
+                Core.min(contrib, Scalar.all(DetailMath.MAX_CONTRIBUTION.toDouble()), contrib)
+                Core.max(contrib, Scalar.all(-DetailMath.MAX_CONTRIBUTION.toDouble()), contrib)
+                val dstF = track(Mat()); Core.add(workF, contrib, dstF)
+                val dst = track(Mat()); dstF.convertTo(dst, CvType.CV_8UC3)
                 work = dst
             }
             if (p.vignetteAmount > 0.02f) {

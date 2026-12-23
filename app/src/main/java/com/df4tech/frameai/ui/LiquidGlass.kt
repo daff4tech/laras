@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,7 +23,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +58,9 @@ object Glass {
     val SurfaceDeep = Color(0xFF14120F)
     val SurfaceRaised = Color(0xFF1F1C16)
     val DialogContainer = Color(0xFF161310)
+    /** v1.5.7 zona aksi bawah editor: arang hangat lebih terang dari dashboard. */
+    val BottomZone = Color(0xFF261E13)
+    val BottomZoneTop = Color(0xFF2E2517)
     val PanelTop = Color(0xFF262119)       // kaca netral, tangkapan cahaya atas
     val PanelBottom = Color(0xFF100E0B)    // kaca netral, kedalaman bawah
 
@@ -132,6 +142,23 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
+ * v1.5.6: gaya teks terpusat optik untuk island/nav. lineHeight =
+ * fontSize, fontPadding dimatikan, dan trim Both + alignment Center
+ * membuat kotak baris persis setinggi glif — tidak ada ruang ascent
+ * bawaan yang mendorong teks ke bawah pusat pill. Pemanggil
+ * menambahkan offset optik IslandGeometry.TEXT_OPTICAL_OFFSET_DP.
+ */
+fun centeredTextStyle(fontSize: TextUnit): TextStyle = TextStyle(
+    fontSize = fontSize,
+    lineHeight = fontSize,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.Both,
+    ),
+)
+
+/**
  * Aksi teks polos di tepi viewfinder/panel: tanpa latar pill,
  * target sentuh tetap >=48dp. Terpilih = brass + garis bawah tipis;
  * tidak terpilih = putih hangat redup. Di atas preview terang,
@@ -149,9 +176,13 @@ fun TextAction(
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        // v1.5.6: isi di tengah vertikal target 48dp, bukan menempel
+        // atas (di island expanded teks terlihat turun dari pusat).
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
         Text(
             label,
+            style = centeredTextStyle(13.sp),
             color = when {
                 !enabled -> Glass.TextMuted
                 selected -> Glass.AccentSoft
@@ -212,3 +243,104 @@ fun GlassToolbar(
     }
 }
 
+
+/** Geometri pil liquid glass v1.5.7: fraksi perjalanan indikator. */
+object PillTrackGeometry {
+    const val TRACK_PADDING_DP = 4f
+    fun segmentWidthDp(trackWidthDp: Float, count: Int): Float =
+        if (count <= 0) 0f else
+            ((trackWidthDp - 2f * TRACK_PADDING_DP) / count).coerceAtLeast(0f)
+    fun indicatorXDp(trackWidthDp: Float, count: Int, fraction: Float): Float {
+        if (count <= 1) return TRACK_PADDING_DP
+        val seg = segmentWidthDp(trackWidthDp, count)
+        val f = fraction.coerceIn(0f, (count - 1).toFloat())
+        return TRACK_PADDING_DP + seg * f
+    }
+    /** 0..1 keaktifan label i pada fraksi perjalanan (sinkron pil). */
+    fun labelActiveFraction(index: Int, fraction: Float): Float =
+        (1f - kotlin.math.abs(fraction - index)).coerceIn(0f, 1f)
+}
+
+/**
+ * Pil liquid glass v1.5.7: satu track kaca translucent (gradien
+ * berlapis + highlight tepi atas + hairline + bayangan lembut;
+ * backdrop blur asli tidak dipakai — Compose blur memburamkan
+ * konten, fallback translucent aman di semua API), indikator pil
+ * aktif meluncur spring antar segmen, warna label berinterpolasi
+ * mengikuti fraksi perjalanan yang sama (tidak melompat).
+ */
+@androidx.compose.runtime.Composable
+fun LiquidGlassPillTrack(
+    labels: List<String>,
+    selectedIndex: Int,
+    modifier: Modifier = Modifier,
+    badgeIndex: Int = -1,
+    reduceMotion: Boolean = false,
+    onSelect: (Int) -> Unit,
+) {
+    val fraction by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = if (reduceMotion)
+            androidx.compose.animation.core.tween(0)
+        else androidx.compose.animation.core.spring(
+            dampingRatio = 0.9f, stiffness = 380f),
+        label = "pillFraction")
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier
+            .clip(RoundedCornerShape(FrameRadius.Pill))
+            .background(Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.10f),
+                Color.White.copy(alpha = 0.04f),
+                Color.Black.copy(alpha = 0.18f))))
+            .border(1.dp, Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.35f),
+                Glass.Hairline,
+                Color.White.copy(alpha = 0.08f))),
+                RoundedCornerShape(FrameRadius.Pill))
+            .padding(PillTrackGeometry.TRACK_PADDING_DP.dp),
+    ) {
+        val segW = PillTrackGeometry.segmentWidthDp(maxWidth.value, labels.size)
+        val indX = PillTrackGeometry.indicatorXDp(
+            maxWidth.value, labels.size, fraction) -
+            PillTrackGeometry.TRACK_PADDING_DP
+        // Indikator pil aktif: kaca brass berlapis + highlight atas.
+        Box(
+            Modifier
+                .offset(x = indX.dp)
+                .width(segW.dp)
+                .height(40.dp)
+                .clip(RoundedCornerShape(FrameRadius.Pill))
+                .background(Brush.verticalGradient(listOf(
+                    Glass.AccentSoft.copy(alpha = 0.95f),
+                    Glass.Accent.copy(alpha = 0.88f),
+                    Glass.Accent.copy(alpha = 0.72f))))
+                .border(1.dp, Color.White.copy(alpha = 0.45f),
+                    RoundedCornerShape(FrameRadius.Pill)))
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
+            labels.forEachIndexed { i, label ->
+                val active = PillTrackGeometry.labelActiveFraction(i, fraction)
+                Box(
+                    Modifier.weight(1f).height(40.dp)
+                        .clip(RoundedCornerShape(FrameRadius.Pill))
+                        .clickable { onSelect(i) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.foundation.layout.Row(
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(label,
+                            style = centeredTextStyle(12.sp),
+                            color = androidx.compose.ui.graphics.lerp(
+                                Glass.TextSecondary, Glass.OnAccent, active),
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.sp)
+                        if (i == badgeIndex) {
+                            Box(Modifier.padding(start = 5.dp).size(5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Glass.Warning))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

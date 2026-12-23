@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.df4tech.frameai.core.camera.CameraController
+import com.df4tech.frameai.core.camera.LevelLogic
+import com.df4tech.frameai.core.camera.PreviewStabilizer
+import androidx.compose.ui.graphics.graphicsLayer
 import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.TextAction
 import androidx.compose.ui.graphics.Brush
@@ -63,7 +66,20 @@ import kotlinx.coroutines.launch
  * The viewfinder shows only the single subject point.
  */
 @Composable
-fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
+fun CameraScreen(
+    vm: CameraViewModel,
+    onOpenGallery: () -> Unit = {},
+    // v1.5.3: flash/grid dikendalikan Dynamic Island (MainActivity);
+    // layar ini hanya menerapkannya ke controller kamera.
+    flash: Boolean = false,
+    grid: Boolean = false,
+    lensRequest: Int = 0,
+    onFlashUnavailable: () -> Unit = {},
+    // v1.5.8 horizon assist + water level dan stabilisasi
+    // goyangan pratinjau (Pengaturan > Kamera, default aktif).
+    horizonAssist: Boolean = true,
+    previewStabilize: Boolean = true,
+) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val state by vm.state.collectAsStateWithLifecycle()
@@ -98,21 +114,158 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
 
     val controller = remember { CameraController(context) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
-    var flash by remember { mutableStateOf(false) }
     var capturing by remember { mutableStateOf(false) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
-    var showGrid by remember { mutableStateOf(false) }
 
+    // v1.5.6 sinyal Adaptif: ISO/eksposur CaptureResult + sensor
+    // cahaya bila ada (semua opsional, universal).
+    LaunchedEffect(controller) {
+        controller.onExposureSample = { iso, exp -> vm.onExposureSample(iso, exp) }
+    }
+    DisposableEffect(context) {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE)
+            as? android.hardware.SensorManager
+        val light = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT)
+        val listener = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(e: android.hardware.SensorEvent?) {
+                vm.setAmbientLux(e?.values?.firstOrNull())
+            }
+            override fun onAccuracyChanged(
+                sensor: android.hardware.Sensor?, accuracy: Int) {}
+        }
+        if (light != null) sm.registerListener(listener, light,
+            android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
+        onDispose {
+            try { sm?.unregisterListener(listener) } catch (_: Throwable) {}
+            vm.setAmbientLux(null)
+        }
+    }
+
+    // v1.5.8 sensor level: rotation vector (fusi) diutamakan,
+    // lalu gravity, lalu accelerometer low-pass. Tidak ada sensor
+    // = overlay dan stabilisasi nonaktif jujur, tanpa crash.
+    var level by remember { mutableStateOf<LevelLogic.Level?>(null) }
+    var compensation by remember {
+        mutableStateOf(PreviewStabilizer.Compensation()) }
+    val stabilizer = remember { PreviewStabilizer() }
+    DisposableEffect(context, horizonAssist, previewStabilize) {
+        if (!horizonAssist && !previewStabilize) {
+            level = null; stabilizer.reset()
+            compensation = PreviewStabilizer.Compensation()
+            onDispose { }
+        } else {
+            val sm = context.getSystemService(Context.SENSOR_SERVICE)
+                as? android.hardware.SensorManager
+            val sensor = sm?.getDefaultSensor(
+                android.hardware.Sensor.TYPE_ROTATION_VECTOR)
+                ?: sm?.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY)
+                ?: sm?.getDefaultSensor(
+                    android.hardware.Sensor.TYPE_ACCELEROMETER)
+            var lastMs = 0L
+            var smoothUp: FloatArray? = null
+            var smoothLevel: LevelLogic.Level? = null
+            val listener = object : android.hardware.SensorEventListener {
+                override fun onSensorChanged(e: android.hardware.SensorEvent?) {
+                    if (e == null || e.values.size < 3) return
+                    try {
+                        val up: FloatArray = if (e.sensor.type ==
+                            android.hardware.Sensor.TYPE_ROTATION_VECTOR) {
+                            val r = FloatArray(9)
+                            android.hardware.SensorManager
+                                .getRotationMatrixFromVector(r, e.values)
+                            // Baris ketiga R = arah atas dunia dalam
+                            // koordinat perangkat.
+                            floatArrayOf(r[6], r[7], r[8])
+                        } else {
+                            // Gravity/accelerometer saat diam menunjuk
+                            // ke atas; low-pass membuang getaran jalan.
+                            val raw = floatArrayOf(
+                                e.values[0], e.values[1], e.values[2])
+                            val prev = smoothUp
+                            val out = if (prev == null) raw else
+                                FloatArray(3) { i ->
+                                    prev[i] + (raw[i] - prev[i]) * 0.18f }
+                            smoothUp = out; out
+                        }
+                        val rawLevel = LevelLogic.fromUpVector(
+                            up[0], up[1], up[2])
+                        val prevLevel = smoothLevel
+                        val lv = if (prevLevel == null) rawLevel else
+                            LevelLogic.Level(
+                                prevLevel.rollDeg +
+                                    (rawLevel.rollDeg - prevLevel.rollDeg) * 0.35f,
+                                prevLevel.pitchDeg +
+                                    (rawLevel.pitchDeg - prevLevel.pitchDeg) * 0.35f)
+                        smoothLevel = lv
+                        val now = System.currentTimeMillis()
+                        val dt = if (lastMs == 0L) 0.02f
+                            else (now - lastMs) / 1000f
+                        // Batasi recomposition ~30 fps; sensor boleh
+                        // lebih cepat untuk spring stabilisasi.
+                        if (now - lastMs >= 33 || lastMs == 0L) {
+                            lastMs = now
+                            level = lv
+                            compensation = if (previewStabilize)
+                                stabilizer.update(lv, dt.coerceAtLeast(0.033f))
+                            else PreviewStabilizer.Compensation()
+                        }
+                    } catch (_: Throwable) { /* sensor opsional */ }
+                }
+                override fun onAccuracyChanged(
+                    sensor: android.hardware.Sensor?, accuracy: Int) {}
+            }
+            if (sensor != null) {
+                try {
+                    sm?.registerListener(listener, sensor,
+                        android.hardware.SensorManager.SENSOR_DELAY_GAME)
+                } catch (_: Throwable) {}
+            }
+            onDispose {
+                try { sm?.unregisterListener(listener) } catch (_: Throwable) {}
+                level = null; stabilizer.reset()
+                compensation = PreviewStabilizer.Compensation()
+            }
+        }
+    }
+
+    var captureJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun doCapture() {
-        if (capturing) return
+        if (capturing) {
+            // Ketuk lagi saat Adaptif menumpuk = Batal.
+            vm.cancelAdaptive()
+            return
+        }
         capturing = true
-        scope.launch {
-            val uri = controller.capture()
-            capturing = false
-            if (uri != null) {
-                vm.setLastPhoto(uri)
-                vm.openEditor(uri) // original saved; AI crops a separate result
-            } else vm.setError("Gagal mengambil foto")
+        captureJob = scope.launch {
+            try {
+                if (state.adaptiveActive) {
+                    // Adaptif: burst pendek -> tumpuk -> editor.
+                    val count = vm.beginAdaptive()
+                    vm.setAdaptiveProgress("Adaptif · mengambil $count frame")
+                    val uris = controller.captureBurst(count,
+                        cancelled = { vm.adaptiveCancelled() }) { done, total ->
+                        vm.setAdaptiveProgress(
+                            "Adaptif · frame $done/$total")
+                    }
+                    val (uri, note) = vm.stackBurst(uris)
+                    vm.setAdaptiveProgress(null)
+                    if (uri != null) {
+                        vm.setLastPhoto(uri)
+                        vm.openEditor(uri)
+                    } else vm.setError(note)
+                } else {
+                    // Cahaya cukup: jepret tunggal persis seperti
+                    // sebelumnya, tanpa regresi kecepatan/detail.
+                    val uri = controller.capture()
+                    if (uri != null) {
+                        vm.setLastPhoto(uri)
+                        vm.openEditor(uri)
+                    } else vm.setError("Gagal mengambil foto")
+                }
+            } finally {
+                capturing = false
+                vm.setAdaptiveProgress(null)
+            }
         }
     }
     val storageLauncher = rememberLauncherForActivityResult(
@@ -127,6 +280,18 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
     }
 
     val reduceMotion = rememberReduceMotion()
+
+    LaunchedEffect(flash) {
+        if (!controller.setFlash(flash) && flash) {
+            vm.setError("Flash tidak tersedia")
+            onFlashUnavailable()
+        }
+    }
+    LaunchedEffect(lensRequest) {
+        if (lensRequest > 0) previewView?.let {
+            controller.toggleLens(owner, it, vm.analyzer) { e -> vm.setError(e) }
+        }
+    }
 
     if (!hasPermission) {
         Column(Modifier.fillMaxSize().background(Glass.Ink)
@@ -143,11 +308,6 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
                 modifier = Modifier.heightIn(min = 52.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Glass.Accent, contentColor = Glass.OnAccent)) {
                 Text("Izinkan kamera", fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onOpenGallery,
-                modifier = Modifier.heightIn(min = 52.dp)) {
-                Text("Galeri", color = Glass.TextPrimary)
             }
             if (permissionDenied) {
                 Spacer(Modifier.height(16.dp))
@@ -174,10 +334,25 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
         AndroidView(factory = { ctx ->
             PreviewView(ctx).apply {
                 scaleType = PreviewView.ScaleType.FILL_CENTER
+                // v1.5.8: SurfaceView langsung (jalur tercepat),
+                // bukan TextureView yang menyalin tiap frame.
+                implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                 previewView = this
                 controller.bind(owner, this, vm.analyzer) { vm.setError(it) }
             }
-        }, modifier = Modifier.fillMaxSize().onSizeChanged { viewSize = it }.pointerInput(Unit) {
+        }, modifier = Modifier.fillMaxSize()
+            .graphicsLayer {
+                // v1.5.8 stabilisasi pratinjau: kompensasi terbatas
+                // di dalam margin crop; framing hasil tidak berubah.
+                if (previewStabilize && level != null) {
+                    scaleX = compensation.scale
+                    scaleY = compensation.scale
+                    translationX = compensation.shiftX * viewSize.width
+                    translationY = compensation.shiftY * viewSize.height
+                    rotationZ = compensation.rotationDeg
+                }
+            }
+            .onSizeChanged { viewSize = it }.pointerInput(Unit) {
             detectTapGestures { offset ->
                 previewView?.let { controller.tapFocus(it, offset.x, offset.y) }
                 if (viewSize.width > 0 && viewSize.height > 0)
@@ -186,8 +361,18 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
         })
 
         // Grid sepertiga tipis (opsional) + titik subjek: reticle halus.
-        Canvas(Modifier.fillMaxSize()) {
-            if (showGrid) {
+        // Ikut transform stabilisasi agar titik subjek menempel
+        // pada pratinjau yang bergeser.
+        Canvas(Modifier.fillMaxSize().graphicsLayer {
+            if (previewStabilize && level != null) {
+                scaleX = compensation.scale
+                scaleY = compensation.scale
+                translationX = compensation.shiftX * viewSize.width
+                translationY = compensation.shiftY * viewSize.height
+                rotationZ = compensation.rotationDeg
+            }
+        }) {
+            if (grid) {
                 val line = Glass.TextPrimary.copy(alpha = 0.28f)
                 for (i in 1..2) {
                     drawLine(line, Offset(size.width * i / 3f, 0f),
@@ -204,29 +389,96 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
             }
         }
 
-        // Scrim tepi atas: keterbacaan teks polos di preview terang.
-        Box(Modifier.fillMaxWidth().height(120.dp).align(Alignment.TopCenter)
-            .background(Brush.verticalGradient(
-                listOf(Glass.Ink.copy(alpha = 0.55f), Color.Transparent))))
-        // Bar atas satu lapis: merek kiri, kontrol tepi kanan (maks 3).
-        Row(Modifier.fillMaxWidth().statusBarsPadding()
-            .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceSm),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Text("LARAS", color = Glass.TextPrimary, fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp, letterSpacing = 3.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceXs)) {
-                TextAction("Grid", selected = showGrid) { showGrid = !showGrid }
-                TextAction("Flash", selected = flash) {
-                    val want = !flash
-                    if (controller.setFlash(want)) flash = want
-                    else vm.setError("Flash tidak tersedia")
+        // v1.5.8 horizon assist + water level vertikal kiri-kanan.
+        // Di tengah vertikal viewfinder: jauh dari island di atas
+        // dan shutter di bawah, tidak menutupi subjek tengah
+        // (garis horizon bercelah di tengah).
+        val lv = level
+        if (horizonAssist && lv != null) {
+            val horizonColor = if (lv.isLevel) Glass.Ready else Glass.Accent
+            Canvas(Modifier.fillMaxSize()) {
+                val cy = size.height * 0.46f
+                val cx = size.width / 2f
+                val half = size.width * 0.23f
+                val gap = size.width * 0.045f
+                val ang = Math.toRadians(
+                    LevelLogic.horizonLineAngleDeg(lv.rollDeg).toDouble())
+                val dx = kotlin.math.cos(ang).toFloat()
+                val dy = kotlin.math.sin(ang).toFloat()
+                // Bayangan halus agar terbaca di preview terang.
+                for (pass in 0..1) {
+                    val col = if (pass == 0)
+                        Glass.Ink.copy(alpha = 0.45f)
+                    else horizonColor.copy(alpha = 0.92f)
+                    val w = if (pass == 0) 4.5f else 2.5f
+                    val oy = if (pass == 0) 1.5f else 0f
+                    drawLine(col,
+                        Offset(cx - half * dx, cy - half * dy + oy),
+                        Offset(cx - gap * dx, cy - gap * dy + oy), w)
+                    drawLine(col,
+                        Offset(cx + gap * dx, cy + gap * dy + oy),
+                        Offset(cx + half * dx, cy + half * dy + oy), w)
+                    // Takik ujung tegak lurus garis.
+                    val tx = -dy * 9f; val ty = dx * 9f
+                    drawLine(col,
+                        Offset(cx - half * dx - tx, cy - half * dy - ty + oy),
+                        Offset(cx - half * dx + tx, cy - half * dy + ty + oy), w)
+                    drawLine(col,
+                        Offset(cx + half * dx - tx, cy + half * dy - ty + oy),
+                        Offset(cx + half * dx + tx, cy + half * dy + ty + oy), w)
                 }
-                TextAction("Putar") {
-                    previewView?.let { controller.toggleLens(owner, it, vm.analyzer) { e -> vm.setError(e) } }
+                drawCircle(horizonColor, 3.5f, Offset(cx, cy))
+            }
+            // Angka derajat kecil di bawah garis horizon.
+            Box(Modifier.align(Alignment.Center)
+                .offset(y = (-8).dp)
+                .clip(RoundedCornerShape(50))
+                .background(Glass.Ink.copy(alpha = 0.45f))
+                .padding(horizontal = 8.dp, vertical = 2.dp)) {
+                Text("%+.1f°".format(lv.rollDeg),
+                    color = if (lv.isLevel) Glass.Ready else Glass.AccentSoft,
+                    fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            // Water level vertikal simetris kiri-kanan: tabung kaca
+            // tipis, isi brass, gelembung mengikuti pitch.
+            val bubble = LevelLogic.bubbleOffset(lv.pitchDeg)
+            val fill = LevelLogic.tubeFill(lv.pitchDeg)
+            val bubbleColor = if (kotlin.math.abs(lv.pitchDeg) <=
+                LevelLogic.LEVEL_TOLERANCE_DEG) Glass.Ready else Glass.Accent
+            for (side in 0..1) {
+                Box(Modifier.align(
+                        if (side == 0) Alignment.CenterStart
+                        else Alignment.CenterEnd)
+                    .padding(horizontal = 14.dp)
+                    .width(10.dp).height(180.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Glass.Ink.copy(alpha = 0.38f))
+                    .border(1.dp, Glass.Hairline, RoundedCornerShape(50))) {
+                    // Isi cairan dari dasar tabung.
+                    Box(Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(fill.coerceIn(0.04f, 0.96f))
+                        .background(Glass.Accent.copy(alpha = 0.55f)))
+                    // Garis tengah penanda level.
+                    Box(Modifier.align(Alignment.Center)
+                        .fillMaxWidth().height(1.dp)
+                        .background(Glass.TextPrimary.copy(alpha = 0.5f)))
+                    // Gelembung.
+                    Box(Modifier.align(Alignment.Center)
+                        .offset(y = (-bubble * 78f).dp)
+                        .size(7.dp).clip(CircleShape)
+                        .background(bubbleColor))
                 }
             }
         }
+
+        // Scrim tepi atas: keterbacaan teks polos di preview terang.
+        Box(Modifier.fillMaxWidth().height(104.dp).align(Alignment.TopCenter)
+            .background(Brush.verticalGradient(
+                listOf(Glass.Ink.copy(alpha = 0.55f), Color.Transparent))))
+        // v1.5.3: bar atas lama diserap Dynamic Island (MainActivity):
+        // merek + Grid/Flash/Putar hidup di pill melayang, bukan bar
+        // penuh. Scrim tipis tetap untuk keterbacaan island.
 
         // Zona jempol bawah: status tipis + baris jepret.
         // Tanpa kartu: hanya scrim gradien menyatu ke tepi layar.
@@ -256,7 +508,7 @@ fun CameraScreen(vm: CameraViewModel, onOpenGallery: () -> Unit = {}) {
                 // Jepret: cincin putih + inti brass (pola shutter pro).
                 Box(Modifier.size(76.dp).scale(shutterScale).clip(CircleShape)
                     .border(3.dp, Glass.TextPrimary, CircleShape)
-                    .clickable(enabled = !capturing) {
+                    .clickable {
                         if (Build.VERSION.SDK_INT < 29 &&
                             androidx.core.content.ContextCompat.checkSelfPermission(
                                 context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=

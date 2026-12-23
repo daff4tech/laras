@@ -26,6 +26,8 @@ import com.df4tech.frameai.R
 import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.SectionLabel
+import com.df4tech.frameai.ui.IconAction
+import com.df4tech.frameai.ui.LarasIcon
 import com.df4tech.frameai.ui.TextAction
 
 /**
@@ -33,7 +35,7 @@ import com.df4tech.frameai.ui.TextAction
  * dengan banner dan logo D4TECH dari user sebagai resource aplikasi.
  */
 @Composable
-fun AboutScreen() {
+fun AboutScreen(onBack: () -> Unit = {}, embedded: Boolean = false) {
     val context = LocalContext.current
     val version = remember {
         try {
@@ -42,19 +44,28 @@ fun AboutScreen() {
         } catch (_: Throwable) { "?" }
     }
     Column(
-        Modifier.fillMaxSize().background(Glass.Ink)
-            .statusBarsPadding()
+        Modifier.fillMaxSize()
+            .then(if (embedded) Modifier else
+                Modifier.background(Glass.Ink).statusBarsPadding())
             .verticalScroll(rememberScrollState())
     ) {
-        // v1.5.1: Kembali lama dihapus — nav Atur kembali ke Pengaturan.
-        Spacer(Modifier.height(Glass.SpaceMd))
+        if (!embedded) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .padding(horizontal = Glass.SpaceSm),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconAction(LarasIcon.CHEVRON_LEFT, "Kembali ke pengaturan") { onBack() }
+                Text("Tentang", color = Glass.TextPrimary, fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Spacer(Modifier.height(Glass.SpaceSm))
         // Banner lebar user, rasio dipertahankan, tepi membulat halus.
         Image(
             painterResource(R.drawable.d4tech_banner),
             contentDescription = "Banner DF4TECH",
             modifier = Modifier.fillMaxWidth()
                 .padding(horizontal = Glass.EdgePadding)
-                .aspectRatio(2f)
+                .aspectRatio(if (embedded) 3.2f else 2f)
                 .clip(RoundedCornerShape(Glass.RadiusLarge))
                 .border(1.dp, Glass.Hairline, RoundedCornerShape(Glass.RadiusLarge)),
             contentScale = ContentScale.Crop,
@@ -62,11 +73,11 @@ fun AboutScreen() {
         Spacer(Modifier.height(Glass.SpaceLg))
         Column(Modifier.fillMaxWidth().padding(horizontal = Glass.EdgePadding),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            // Logo latar putih dalam bingkai membulat terang agar menyatu.
+            // v1.5.7: logo LARAS L-reticle menggantikan ikon D4TECH.
             Image(
-                painterResource(R.drawable.d4tech_logo),
-                contentDescription = "Logo D4TECH",
-                modifier = Modifier.size(96.dp)
+                painterResource(R.drawable.laras_logo),
+                contentDescription = "Logo LARAS",
+                modifier = Modifier.size(if (embedded) 72.dp else 96.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .border(1.dp, Glass.Hairline, RoundedCornerShape(24.dp)),
                 contentScale = ContentScale.Crop,
@@ -78,11 +89,9 @@ fun AboutScreen() {
             Text("Versi $version • DF4TECH", color = Glass.AccentSoft, fontSize = 13.sp)
             Spacer(Modifier.height(Glass.SpaceMd))
             Text(
-                "Asisten fotografi AI yang bekerja sepenuhnya di perangkatmu. " +
-                    "LARAS (sebelumnya FRAME AI) - dari selaras: komposisi dan warna " +
-                "diseimbangkan AI. Jepret atau pilih foto, LARAS menyarankan crop terbaik, " +
-                    "menghidupkan warna, dan menjalankan AI lokal — upscale, " +
-                    "hapus objek, denoise, deblur, colorize — tanpa cloud.",
+                "LARAS (sebelumnya FRAME AI) — dari selaras. " +
+                    "Crop, warna, dan AI lokal: upscale, hapus objek, " +
+                    "denoise, deblur, colorize. Tanpa cloud.",
                 color = Glass.TextSecondary, fontSize = 14.sp,
                 textAlign = TextAlign.Center, lineHeight = 21.sp)
         }
@@ -92,15 +101,13 @@ fun AboutScreen() {
             Spacer(Modifier.height(Glass.SpaceMd))
             SectionLabel("PRIVASI")
             Spacer(Modifier.height(Glass.SpaceSm))
-            Text("Foto tidak pernah diunggah. Jaringan hanya untuk unduh model AI. " +
-                "Foto asli tidak ditimpa; hasil disimpan terpisah.",
+            Text("Foto tidak pernah diunggah. Asli tidak ditimpa.",
                 color = Glass.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
             Spacer(Modifier.height(Glass.SpaceLg))
             SectionLabel("DEVELOPER")
             Spacer(Modifier.height(Glass.SpaceSm))
-            Text("DF4TECH — Daffa. \"Daffa, tech is my last name?\" " +
-                "Membangun aplikasi, animasi, dan perangkat elektronik " +
-                "dengan prinsip: hasil nyata, terverifikasi, tanpa klaim palsu.",
+            Text("DF4TECH — Daffa. Hasil nyata, terverifikasi, " +
+                "tanpa klaim palsu.",
                 color = Glass.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
             Spacer(Modifier.height(Glass.SpaceSm))
             Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
@@ -113,7 +120,7 @@ fun AboutScreen() {
                 TextAction("Repositori") {
                     try {
                         context.startActivity(Intent(Intent.ACTION_VIEW,
-                            Uri.parse("https://github.com/daff4tech/frame-ai")))
+                            Uri.parse("https://github.com/daff4tech/laras")))
                     } catch (_: Throwable) {}
                 }
             }
@@ -127,7 +134,10 @@ fun AboutScreen() {
             Text("Lisensi MIT © DF4TECH. Model AI: Real-ESRGAN (BSD-3-Clause), " +
                 "LaMa, DDColor, SCUNet (Apache-2.0), NAFNet (MIT).",
                 color = Glass.TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
-            Spacer(Modifier.height(Glass.NavContentClearance + Glass.SpaceLg))
+            Spacer(Modifier.height(Glass.SpaceLg))
+            // v1.5.7: ruang bawah agar label terakhir tidak terpotong tepi panel.
+            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.navigationBarsPadding())
         }
     }
 }

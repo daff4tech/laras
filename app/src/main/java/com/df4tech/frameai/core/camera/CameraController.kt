@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Range
 import android.util.Size
 import android.view.Surface
 import androidx.camera.core.Camera
@@ -16,7 +17,17 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
@@ -25,7 +36,21 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * v1.5.6 kualitas jepret: mode kualitas maksimum + JPEG 97 +
+ * resolusi 4:3 tertinggi yang masuk akal. Rantai lama
+ * MINIMIZE_LATENCY + JPEG 92 melewatkan pemrosesan kualitas HAL
+ * dan memakan detail halus dibanding kamera bawaan.
+ */
+object CaptureQuality {
+    const val JPEG_QUALITY = 97
+    const val BOUND_WIDTH = 4000
+    const val BOUND_HEIGHT = 3000
+}
+
 class CameraController(private val context: Context) {
+    /** ISO + waktu eksposur nyata dari CaptureResult (bila HAL memberi). */
+    @Volatile var onExposureSample: ((iso: Int?, exposureMs: Float?) -> Unit)? = null
     private var camera: Camera? = null
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
@@ -56,7 +81,81 @@ class CameraController(private val context: Context) {
                         return@addListener
                     }
                 }
-                preview = Preview.Builder().setTargetRotation(targetRotation).build()
+                // v1.5.8 viewfinder mulus: pratinjau dibatasi
+                // 1920x1080 16:9 (cukup tajam di layar HP, beban
+                // GPU/ISP jauh di bawah pratinjau resolusi penuh)
+                // dan target FPS tertinggi yang HAL nyatakan aman
+                // (60 bila tersedia, selain itu 30). Kualitas
+                // jepretan tidak disentuh: ImageCapture tetap
+                // jalur v1.5.6. Analisis subjek tetap 640x480
+                // KEEP_ONLY_LATEST di thread tunggal ter-throttle.
+                val previewBuilder = Preview.Builder()
+                    .setTargetRotation(targetRotation)
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(
+                                AspectRatioStrategy
+                                    .RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                            .setResolutionStrategy(ResolutionStrategy(
+                                Size(1920, 1080),
+                                ResolutionStrategy
+                                    .FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                            .build())
+                // Sinyal cahaya nyata untuk mode Adaptif: ISO +
+                // eksposur per frame preview, bila HAL menyediakannya.
+                try {
+                    Camera2Interop.Extender(previewBuilder)
+                        .setSessionCaptureCallback(
+                            object : CameraCaptureSession.CaptureCallback() {
+                                override fun onCaptureCompleted(
+                                    session: CameraCaptureSession,
+                                    request: CaptureRequest,
+                                    result: TotalCaptureResult,
+                                ) {
+                                    try {
+                                        val iso = result.get(
+                                            CaptureResult.SENSOR_SENSITIVITY)
+                                        val expNs = result.get(
+                                            CaptureResult.SENSOR_EXPOSURE_TIME)
+                                        onExposureSample?.invoke(iso,
+                                            expNs?.let { it / 1_000_000f })
+                                    } catch (_: Throwable) {}
+                                }
+                            })
+                    // Target FPS pratinjau dari rentang yang HAL
+                    // nyatakan: pilih rentang berujung 60 dengan
+                    // lantai <=30 agar AE tetap bebas di cahaya
+                    // rendah; tidak ada -> 30; tidak didukung ->
+                    // biarkan bawaan HAL.
+                    try {
+                        val info = provider.availableCameraInfos.firstOrNull {
+                            try {
+                                Camera2CameraInfo.from(it)
+                                    .getCameraCharacteristic(
+                                        CameraCharacteristics.LENS_FACING) ==
+                                    if (lensFacing ==
+                                        CameraSelector.LENS_FACING_BACK)
+                                        CameraCharacteristics.LENS_FACING_BACK
+                                    else CameraCharacteristics.LENS_FACING_FRONT
+                            } catch (_: Throwable) { false }
+                        }
+                        val ranges = info?.let {
+                            Camera2CameraInfo.from(it).getCameraCharacteristic(
+                                CameraCharacteristics
+                                    .CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                        }
+                        val fps = PreviewSmoothness.pickFpsRange(
+                                    ranges?.map { it.lower to it.upper })
+                                    ?.let { Range(it.first, it.second) }
+                        if (fps != null) {
+                            Camera2Interop.Extender(previewBuilder)
+                                .setCaptureRequestOption(
+                                    CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                                    fps)
+                        }
+                    } catch (_: Throwable) { /* bonus kelancaran saja */ }
+                } catch (_: Throwable) { /* universal: tanpa sinyal ini tetap jalan */ }
+                preview = previewBuilder.build()
                     .also { it.setSurfaceProvider(previewView.surfaceProvider) }
                 analysis = ImageAnalysis.Builder()
                     .setTargetResolution(Size(640, 480))
@@ -64,14 +163,62 @@ class CameraController(private val context: Context) {
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                     .build().also { it.setAnalyzer(analysisExecutor, analyzer) }
-                imageCapture = ImageCapture.Builder()
+                val captureBuilder = ImageCapture.Builder()
                     .setTargetRotation(targetRotation)
-                    // Minimize latency: full-res JPEG without extra processing passes;
-                    // composition/enhance happens afterwards in the editor anyway.
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .setJpegQuality(92)
+                    // v1.5.6: kualitas maksimum (bukan minimize
+                    // latency) + JPEG 97 + resolusi 4:3 setinggi
+                    // yang tersedia mendekati 4000x3000.
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setJpegQuality(CaptureQuality.JPEG_QUALITY)
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(
+                                AspectRatioStrategy
+                                    .RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                            .setResolutionStrategy(ResolutionStrategy(
+                                Size(CaptureQuality.BOUND_WIDTH,
+                                    CaptureQuality.BOUND_HEIGHT),
+                                ResolutionStrategy
+                                    .FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                            .build())
                     .setFlashMode(if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
-                    .build()
+                // Edge/NR kualitas tinggi HANYA bila HAL menyatakan
+                // mendukungnya (deteksi dari kamera searah lensa);
+                // tidak didukung = tidak dipaksa, universal tetap.
+                try {
+                    val info = provider.availableCameraInfos.firstOrNull {
+                        try {
+                            Camera2CameraInfo.from(it).getCameraCharacteristic(
+                                CameraCharacteristics.LENS_FACING) ==
+                                if (lensFacing ==
+                                    CameraSelector.LENS_FACING_BACK)
+                                    CameraCharacteristics.LENS_FACING_BACK
+                                else CameraCharacteristics.LENS_FACING_FRONT
+                        } catch (_: Throwable) { false }
+                    }
+                    if (info != null) {
+                        val c2 = Camera2CameraInfo.from(info)
+                        val extender = Camera2Interop.Extender(captureBuilder)
+                        val edgeModes = c2.getCameraCharacteristic(
+                            CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
+                        if (edgeModes?.contains(
+                                CaptureRequest.EDGE_MODE_HIGH_QUALITY) == true) {
+                            extender.setCaptureRequestOption(
+                                CaptureRequest.EDGE_MODE,
+                                CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+                        }
+                        val nrModes = c2.getCameraCharacteristic(
+                            CameraCharacteristics
+                                .NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+                        if (nrModes?.contains(CaptureRequest
+                                .NOISE_REDUCTION_MODE_HIGH_QUALITY) == true) {
+                            extender.setCaptureRequestOption(
+                                CaptureRequest.NOISE_REDUCTION_MODE,
+                                CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+                        }
+                    }
+                } catch (_: Throwable) { /* bonus saja, bukan syarat */ }
+                imageCapture = captureBuilder.build()
                 provider.unbindAll()
                 camera = provider.bindToLifecycle(owner, selector, preview, analysis, imageCapture)
                 // Flash preference may come from the other lens; if this lens has
@@ -146,6 +293,23 @@ class CameraController(private val context: Context) {
                 })
         }
     }
+
+    /**
+     * Burst pendek untuk mode Adaptif: jepret [count] frame berurutan
+     * (masing-masing tersimpan MediaStore), berhenti bila [cancelled].
+     * Kembalikan URI yang berhasil; penumpukan/fallback di pemanggil.
+     */
+    suspend fun captureBurst(count: Int, cancelled: () -> Boolean,
+                             onProgress: (Int, Int) -> Unit): List<Uri> {
+        val uris = mutableListOf<Uri>()
+        for (i in 0 until count) {
+            if (cancelled()) break
+            val uri = capture() ?: break
+            uris += uri
+            onProgress(uris.size, count)
+        }
+        return uris
+    }
 }
 
 object FrameConverter {
@@ -218,5 +382,22 @@ object FrameConverter {
                 (rotated.width * scale).toInt().coerceAtLeast(1),
                 (rotated.height * scale).toInt().coerceAtLeast(1), true) else rotated
         } catch (_: Throwable) { null }
+    }
+}
+
+/**
+ * v1.5.8 pilihan rentang FPS pratinjau murni (teruji JVM):
+ * utamakan rentang berakhir 60 berlantai <=30 (mulus, AE bebas
+ * turun di cahaya rendah), lalu berakhir >=30 berlantai terendah.
+ */
+object PreviewSmoothness {
+    fun pickFpsRange(ranges: List<Pair<Int, Int>>?): Pair<Int, Int>? {
+        if (ranges.isNullOrEmpty()) return null
+        ranges.filter { it.second >= 60 && it.first <= 30 }
+            .minByOrNull { it.first }?.let { return it }
+        ranges.filter { it.second >= 30 }
+            .minWithOrNull(compareBy({ -it.second }, { it.first }))
+            ?.let { return it }
+        return ranges.maxByOrNull { it.second }
     }
 }

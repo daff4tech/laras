@@ -1,142 +1,217 @@
 package com.df4tech.frameai.core.advanced
 
+import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
 import android.graphics.Bitmap
 import java.io.File
 import java.nio.FloatBuffer
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * Real-ESRGAN general-x4v3 inference via bundled ONNX Runtime Android
  * 1.20.0. Model contract (verified from the pinned file): input "input"
  * float32 NCHW RGB 0..1 dynamic H/W, output "output" at 4x scale.
- * Tiled (256px tiles, 16px overlap, linear blend on overlaps) so phone
- * RAM stays bounded; output capped at 4096px on the long side by
- * pre-downscaling the input when needed. Every failure path returns null
- * so the caller falls back to the labeled OpenCV upscale — a native or
- * model error must never crash the editor. Blocking; call off-main.
+ *
+ * v1.5.2 rewrite after the "stuck at 0%, Batal does nothing" report:
+ * v1.5.1 was the only AI feature with no progress and no cancellation,
+ * and it accumulated into a FloatArray of 12 bytes/output-pixel (plus
+ * nested-array tensor copies) at up to 4096px — hundreds of MB and
+ * minutes of silent CPU work on the user's Dimensity 7300.
+ * Now, like [OnnxModels]: the tile plan comes from [AiMath.upscalePlan]
+ * (192px tiles, input capped at 896px long side -> output <= 3584px),
+ * cancellation is checked before the session and before every tile,
+ * progress is reported per finished tile, the output tensor is read
+ * through its FloatBuffer, and tiles blend directly into the output
+ * pixels with a 1-byte-per-pixel cumulative weight instead of a float
+ * accumulator (peak Java RAM ~126MB worst case, see
+ * [AiMath.upscalePeakBytes]). [Outcome.cancelled] is distinct from a
+ * failure so the caller never falls back to OpenCV after a Batal.
+ * Blocking; call off-main.
  */
 object OnnxUpscale {
-    private const val TILE = 256
-    private const val OVERLAP = 16
-    private const val SCALE = 4
-    private const val MAX_OUT = 4096
 
-    fun upscale(modelFile: File, source: Bitmap): Bitmap? {
-        if (!modelFile.exists() || source.width < 8 || source.height < 8) return null
+    /** bitmap null = cancelled/failed; [note] explains, for the UI. */
+    data class Outcome(
+        val bitmap: Bitmap?,
+        val note: String,
+        val cancelled: Boolean = false,
+        /** Input had to shrink to the cap: result is 4x the capped
+         *  input, not 4x the original photo. Say so in the UI. */
+        val capped: Boolean = false,
+        val outputW: Int = 0,
+        val outputH: Int = 0,
+    )
+
+    private const val THREADS = 4
+    /** Blend weights are stored quantized: byte = weight * 64, so the
+     *  cumulative weight of up to 4 overlapping tiles (<= ~4.0) fits. */
+    private const val WEIGHT_SCALE = 64f
+
+    fun upscale(
+        modelFile: File, source: Bitmap,
+        isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
+    ): Outcome {
+        if (isCancelled()) return Outcome(null, "Dibatalkan", cancelled = true)
+        if (!modelFile.exists()) return Outcome(null, "Model belum terunduh")
+        if (source.width < 8 || source.height < 8) return Outcome(null, "Foto terlalu kecil")
+        val plan = AiMath.upscalePlan(source.width, source.height)
+        if (plan.tiles.isEmpty()) return Outcome(null, "Foto terlalu kecil")
+        var inBmp: Bitmap? = null
         return try {
-            // Cap output size: pre-downscale input so 4x fits MAX_OUT.
-            val maxIn = MAX_OUT / SCALE
-            val inBmp = if (source.width > maxIn || source.height > maxIn) {
-                val s = min(maxIn.toFloat() / source.width, maxIn.toFloat() / source.height)
-                Bitmap.createScaledBitmap(
-                    source,
-                    (source.width * s).roundToInt().coerceAtLeast(8),
-                    (source.height * s).roundToInt().coerceAtLeast(8), true)
+            val bmp = if (plan.capped) {
+                Bitmap.createScaledBitmap(source, plan.inputW, plan.inputH, true)
+                    .also { inBmp = it }
             } else source
-            try {
-                runTiled(modelFile, inBmp)
-            } finally {
-                if (inBmp !== source) inBmp.recycle()
-            }
-        } catch (_: Throwable) {
-            null
+            runTiled(modelFile, bmp, plan, isCancelled, onProgress)
+        } catch (t: Throwable) {
+            if (isCancelled()) Outcome(null, "Dibatalkan", cancelled = true)
+            else Outcome(null,
+                "Inferensi gagal (${t.message?.take(80) ?: t.javaClass.simpleName})")
+        } finally {
+            inBmp?.recycle()
         }
     }
 
-    private fun runTiled(modelFile: File, bmp: Bitmap): Bitmap? {
-        val env = OrtEnvironment.getEnvironment()
-        val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(4)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        }
-        val outW = bmp.width * SCALE
-        val outH = bmp.height * SCALE
-        val acc = FloatArray(outW * outH * 3)
-        val wgt = FloatArray(outW * outH)
+    private fun runTiled(
+        modelFile: File, bmp: Bitmap, plan: AiMath.UpscalePlan,
+        isCancelled: () -> Boolean, onProgress: (Float) -> Unit,
+    ): Outcome {
+        val scale = AiMath.UPSCALE_SCALE
+        val outW = plan.outputW
+        val outH = plan.outputH
         val pixels = IntArray(bmp.width * bmp.height)
         bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val outPixels = IntArray(outW * outH)
+        val weights = ByteArray(outW * outH)
 
+        val env = OrtEnvironment.getEnvironment()
+        val opts = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(THREADS)
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        }
+        if (isCancelled()) return Outcome(null, "Dibatalkan", cancelled = true)
         env.createSession(modelFile.absolutePath, opts).use { session ->
-            val inputName = session.inputNames.firstOrNull() ?: return null
-            var ty = 0
-            while (ty < bmp.height) {
-                var tx = 0
-                val th = min(TILE, bmp.height - ty)
-                while (tx < bmp.width) {
-                    val tw = min(TILE, bmp.width - tx)
-                    val input = FloatArray(3 * tw * th)
-                    for (y in 0 until th) {
-                        for (x in 0 until tw) {
-                            val p = pixels[(ty + y) * bmp.width + (tx + x)]
-                            val i = y * tw + x
-                            input[i] = ((p shr 16) and 0xFF) / 255f
-                            input[tw * th + i] = ((p shr 8) and 0xFF) / 255f
-                            input[2 * tw * th + i] = (p and 0xFF) / 255f
-                        }
+            val inputName = session.inputNames.firstOrNull()
+                ?: return Outcome(null, "Model tidak valid")
+            onProgress(0f)
+            for ((index, tile) in plan.tiles.withIndex()) {
+                if (isCancelled()) return Outcome(null, "Dibatalkan", cancelled = true)
+                val tw = tile.width
+                val th = tile.height
+                val input = FloatArray(3 * tw * th)
+                for (y in 0 until th) {
+                    val rowBase = (tile.top + y) * bmp.width + tile.left
+                    for (x in 0 until tw) {
+                        val p = pixels[rowBase + x]
+                        val i = y * tw + x
+                        input[i] = ((p shr 16) and 0xFF) / 255f
+                        input[tw * th + i] = ((p shr 8) and 0xFF) / 255f
+                        input[2 * tw * th + i] = (p and 0xFF) / 255f
                     }
-                    val shape = longArrayOf(1, 3, th.toLong(), tw.toLong())
-                    OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
-                        session.run(mapOf(inputName to tensor)).use { result ->
-                            // Output tensor [1,3,H,W] arrives as nested arrays:
-                            // batch -> channel -> rows of FloatArray.
-                            val out = result[0].value as? Array<*> ?: return null
-                            val channels = out[0] as? Array<*> ?: return null
-                            if (channels.size < 3) return null
-                            val ow = tw * SCALE
-                            val oh = th * SCALE
-                            for (c in 0 until 3) {
-                                val rows = channels[c] as? Array<*> ?: return null
-                                if (rows.size < oh) return null
-                                val plane = FloatArray(ow * oh)
-                                for (y in 0 until oh) {
-                                    val row = rows[y] as? FloatArray ?: return null
-                                    if (row.size < ow) return null
-                                    System.arraycopy(row, 0, plane, y * ow, ow)
-                                }
-                                for (y in 0 until oh) {
-                                    val gy = ty * SCALE + y
-                                    val wy = edgeWeight(y, oh, ty == 0, ty + th >= bmp.height)
-                                    for (x in 0 until ow) {
-                                        val gx = tx * SCALE + x
-                                        val w = wy * edgeWeight(x, ow, tx == 0, tx + tw >= bmp.width)
-                                        val gi = gy * outW + gx
-                                        acc[gi * 3 + c] += plane[y * ow + x] * w
-                                        if (c == 0) wgt[gi] += w
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (tx + tw >= bmp.width) break
-                    tx += TILE - OVERLAP
                 }
-                if (ty + th >= bmp.height) break
-                ty += TILE - OVERLAP
+                val shape = longArrayOf(1, 3, th.toLong(), tw.toLong())
+                OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
+                    session.run(mapOf(inputName to tensor)).use { result ->
+                        val outTensor = result[0] as? OnnxTensor
+                            ?: return Outcome(null, "Output model tidak dikenal")
+                        val (plane, outShape) = readTensor(outTensor)
+                            ?: return Outcome(null, "Output model tidak dikenal")
+                        if (outShape.size != 4 || outShape[1] < 3)
+                            return Outcome(null, "Output model tidak dikenal")
+                        val oh = outShape[2].toInt()
+                        val ow = outShape[3].toInt()
+                        if (ow != tw * scale || oh != th * scale)
+                            return Outcome(null, "Output model tidak dikenal")
+                        blendTile(
+                            plane, ow, oh, tile, bmp.width, bmp.height,
+                            outPixels, weights, outW)
+                    }
+                }
+                onProgress(AiMath.tileProgress(index + 1, plan.tiles.size))
             }
         }
-        val outPixels = IntArray(outW * outH)
-        for (i in outPixels.indices) {
-            val w = if (wgt[i] > 0f) wgt[i] else 1f
-            val r = (acc[i * 3] / w * 255f).roundToInt().coerceIn(0, 255)
-            val g = (acc[i * 3 + 1] / w * 255f).roundToInt().coerceIn(0, 255)
-            val b = (acc[i * 3 + 2] / w * 255f).roundToInt().coerceIn(0, 255)
-            outPixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-        }
+        if (isCancelled()) return Outcome(null, "Dibatalkan", cancelled = true)
         val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         out.setPixels(outPixels, 0, outW, 0, 0, outW, outH)
-        return out
+        onProgress(1f)
+        return Outcome(
+            out, "", capped = plan.capped, outputW = outW, outputH = outH)
     }
 
-    /** Linear ramp across the overlap band; 1 in the tile interior. */
-    private fun edgeWeight(pos: Int, size: Int, atStart: Boolean, atEnd: Boolean): Float {
-        val band = OVERLAP * SCALE
-        var w = 1f
-        if (!atStart && pos < band) w = min(w, (pos + 1).toFloat() / (band + 1))
-        if (!atEnd && pos >= size - band) w = min(w, (size - pos).toFloat() / (band + 1))
-        return w.coerceIn(0.01f, 1f)
+    /**
+     * Blend one tile's RGB float plane into [outPixels]. Interior
+     * pixels are written directly; pixels a previous tile already
+     * covered (overlap bands, incl. the wide overlap of the clamped
+     * last tile) are averaged by cumulative edge weight — the same
+     * math as the old float accumulator, at 1 byte/px of state.
+     * Stored pixels are always fully normalized, so a pixel covered
+     * by a single tile keeps its exact value whatever its ramp weight.
+     */
+    private fun blendTile(
+        plane: FloatArray, ow: Int, oh: Int, tile: AiMath.IntRect,
+        imgW: Int, imgH: Int,
+        outPixels: IntArray, weights: ByteArray, outW: Int,
+    ) {
+        val scale = AiMath.UPSCALE_SCALE
+        val band = AiMath.UPSCALE_OVERLAP * scale
+        val planeSize = ow * oh
+        val wx = FloatArray(ow) { x ->
+            AiMath.edgeWeight(x, ow, tile.left == 0, tile.right >= imgW, band)
+        }
+        for (y in 0 until oh) {
+            val gy = tile.top * scale + y
+            val wy = AiMath.edgeWeight(y, oh, tile.top == 0, tile.bottom >= imgH, band)
+            val rowBase = gy * outW + tile.left * scale
+            val planeRow = y * ow
+            for (x in 0 until ow) {
+                val w = wy * wx[x]
+                val gi = rowBase + x
+                val oi = planeRow + x
+                val r = (plane[oi] * 255f).coerceIn(0f, 255f)
+                val g = (plane[planeSize + oi] * 255f).coerceIn(0f, 255f)
+                val b = (plane[2 * planeSize + oi] * 255f).coerceIn(0f, 255f)
+                val prevW = (weights[gi].toInt() and 0xFF) / WEIGHT_SCALE
+                outPixels[gi] = if (prevW <= 0f) {
+                    argb(r, g, b)
+                } else {
+                    val total = prevW + w
+                    val old = outPixels[gi]
+                    argb(
+                        (((old shr 16) and 0xFF) * prevW + r * w) / total,
+                        (((old shr 8) and 0xFF) * prevW + g * w) / total,
+                        ((old and 0xFF) * prevW + b * w) / total,
+                    )
+                }
+                weights[gi] = ((prevW + w) * WEIGHT_SCALE).roundToInt()
+                    .coerceIn(0, 255).toByte()
+            }
+        }
+    }
+
+    private fun argb(r: Float, g: Float, b: Float): Int =
+        (0xFF shl 24) or
+            (r.roundToInt().coerceIn(0, 255) shl 16) or
+            (g.roundToInt().coerceIn(0, 255) shl 8) or
+            b.roundToInt().coerceIn(0, 255)
+
+    /** Read a float/fp16 output tensor via its buffer (no nested arrays). */
+    private fun readTensor(tensor: OnnxTensor): Pair<FloatArray, LongArray>? {
+        val info = tensor.info as? TensorInfo ?: return null
+        val shape = info.shape
+        val count = shape.fold(1L) { acc, d -> acc * maxOf(1L, d) }
+        if (count <= 0 || count > 64_000_000L) return null
+        val out = FloatArray(count.toInt())
+        when (info.type) {
+            OnnxJavaType.FLOAT16 -> {
+                val buf = tensor.shortBuffer
+                for (i in out.indices)
+                    out[i] = AiMath.halfToFloat(buf.get(i).toInt() and 0xFFFF)
+            }
+            else -> tensor.floatBuffer.get(out)
+        }
+        return out to shape
     }
 }

@@ -10,9 +10,10 @@ android {
         applicationId = "com.df4tech.frameai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.5.1"
+        versionCode = 23
+        versionName = "1.5.9"
         ndk { abiFilters += listOf("arm64-v8a") }
+    }
     }
     buildTypes {
         release { isMinifyEnabled = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }

@@ -61,11 +61,20 @@ object EnhancePlanner {
             f.sharpness < 0.55f -> 0.55f
             else -> 0.28f
         }
-        // Denoise: dark + soft suggests noise; bright sharp photos skip it.
+        // Denoise: dark + soft suggests noise; bright sharp photos skip
+        // it. v1.5.6 diturunkan (0,7->0,45 / 0,35->0,22): bilateral
+        // kuat menghapus tekstur halus, kalah detail dari kamera
+        // bawaan; detail adaptif di bawah yang mengangkat tekstur.
         val denoiseFull = when {
-            f.brightness < 0.30f && f.sharpness < 0.45f -> 0.7f
-            f.brightness < 0.42f -> 0.35f
+            f.brightness < 0.30f && f.sharpness < 0.45f -> 0.45f
+            f.brightness < 0.42f -> 0.22f
             else -> 0f
+        }
+        // Detail adaptif: foto lunak lebih banyak, tajam secukupnya.
+        val detailFull = when {
+            f.sharpness < 0.25f -> 0.8f
+            f.sharpness < 0.55f -> 0.6f
+            else -> 0.4f
         }
         // Straighten only a reliably detected, plausible horizon tilt.
         val tilt = f.horizonTiltDeg
@@ -93,6 +102,7 @@ object EnhancePlanner {
             greenGain = lerp(1f, wb(f.greenMean)),
             blueGain = lerp(1f, wb(f.blueMean)),
             sharpenAmount = sharpenFull * t,
+            detailAmount = detailFull * t,
             denoiseStrength = denoiseFull * t,
             vibranceAmount = vibranceFull * t,
             curveAmount = curveFull * t,

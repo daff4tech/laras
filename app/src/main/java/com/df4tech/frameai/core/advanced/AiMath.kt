@@ -289,6 +289,77 @@ object AiMath {
         return out
     }
 
+    // ---- Upscale plan (v1.5.2: progress + cancel + bounded RAM) ----
+
+    /** Real-ESRGAN tile edge. 192 (was 256): each tile is 44% less work,
+     *  so progress moves and Batal lands roughly twice as fast, for only
+     *  ~5% more overlap recompute ((192/176)^2 vs (256/240)^2). */
+    const val UPSCALE_TILE = 192
+    const val UPSCALE_OVERLAP = 16
+    const val UPSCALE_SCALE = 4
+    /** Long-side cap on the upscale *input*; output is at most 3584px.
+     *  Was 1024 -> 4096: the extra pixels cost ~30% more inference and
+     *  ~4x the accumulator RAM for detail a phone screen cannot show. */
+    const val UPSCALE_MAX_INPUT = 896
+    const val UPSCALE_MAX_OUTPUT = UPSCALE_MAX_INPUT * UPSCALE_SCALE
+
+    data class UpscalePlan(
+        val inputW: Int, val inputH: Int,
+        val outputW: Int, val outputH: Int,
+        /** True when the source had to shrink to fit the input cap, so
+         *  the result is 4x the capped input, not 4x the original. */
+        val capped: Boolean,
+        val tiles: List<IntRect>,
+    )
+
+    /** Single source of truth for upscale sizing + tiling: the engine
+     *  runs exactly [UpscalePlan.tiles], so progress done/total and the
+     *  cancel checks can never drift from the real work. */
+    fun upscalePlan(w: Int, h: Int): UpscalePlan {
+        val (iw, ih) = capLongSide(w, h, UPSCALE_MAX_INPUT)
+        return UpscalePlan(
+            inputW = iw, inputH = ih,
+            outputW = iw * UPSCALE_SCALE, outputH = ih * UPSCALE_SCALE,
+            capped = iw != w || ih != h,
+            tiles = tilePlan(iw, ih, UPSCALE_TILE, UPSCALE_OVERLAP),
+        )
+    }
+
+    /** Monotonic 0..1 tile progress; total<=0 (nothing to do) is done. */
+    fun tileProgress(done: Int, total: Int): Float =
+        if (total <= 0) 1f else (done.toFloat() / total).coerceIn(0f, 1f)
+
+    enum class UpscaleAction { USE_AI, FALLBACK, CANCELLED }
+
+    /** Batal always wins while busy and must never fall through to the
+     *  OpenCV fallback; only a genuine model failure may. */
+    fun upscaleAction(cancelled: Boolean, aiOk: Boolean): UpscaleAction = when {
+        cancelled -> UpscaleAction.CANCELLED
+        aiOk -> UpscaleAction.USE_AI
+        else -> UpscaleAction.FALLBACK
+    }
+
+    /**
+     * Peak Java-side bytes of the tiled upscale for [plan]: output
+     * pixels + per-pixel blend-weight bytes + the output Bitmap +
+     * input pixels + one tile's input/output planes. (ORT native
+     * session/workspace excluded.) v1.5.1 instead held a FloatArray
+     * accumulator (12B/px) + FloatArray weights (4B/px) + nested-array
+     * tensor copies at up to 4096px — see TEST-REPORT-v1.5.2.md.
+     */
+    fun upscalePeakBytes(plan: UpscalePlan): Long {
+        val outPx = plan.outputW.toLong() * plan.outputH
+        val inPx = plan.inputW.toLong() * plan.inputH
+        val tileIn = UPSCALE_TILE.toLong() * UPSCALE_TILE
+        val tileOut = tileIn * UPSCALE_SCALE * UPSCALE_SCALE
+        return outPx * 4 +          // outPixels IntArray
+            outPx +                 // blend weights, 1 byte/px
+            outPx * 4 +             // output Bitmap (ARGB_8888)
+            inPx * 4 +              // input pixels IntArray
+            tileOut * 3 * 4 +       // one tile output plane (RGB float)
+            tileIn * 3 * 4          // one tile input plane (RGB float)
+    }
+
     // ---- Letterbox fit (screen <-> photo mapping for the brush) ----
 
     data class Fit(val offX: Float, val offY: Float, val dispW: Float, val dispH: Float)

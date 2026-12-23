@@ -14,7 +14,12 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -24,12 +29,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,8 +66,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -79,6 +85,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -86,6 +95,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,7 +114,12 @@ import com.df4tech.frameai.core.gallery.GallerySort
 import com.df4tech.frameai.core.gallery.ThumbnailLoader
 import com.df4tech.frameai.core.gallery.contentUri
 import com.df4tech.frameai.core.gallery.coverUri
+import com.df4tech.frameai.ui.GalleryHeaderLogic
+import com.df4tech.frameai.ui.GalleryHeaderMode
 import com.df4tech.frameai.ui.Glass
+import com.df4tech.frameai.ui.IconAction
+import com.df4tech.frameai.ui.LarasGlyph
+import com.df4tech.frameai.ui.LarasIcon
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.Motion
 import com.df4tech.frameai.ui.TextAction
@@ -131,15 +146,20 @@ import kotlinx.coroutines.launch
  *
  * @param onEditPhoto pengguna memilih foto untuk diedit (dari viewer
  *   atau Photo Picker); parent membuka editor dengan URI ini.
- * @param onOpenSettings buka pengaturan aplikasi (izin ditolak permanen).
+ * @param onOpenAppSettings buka pengaturan sistem aplikasi (izin ditolak permanen).
  * @param onBack keluar dari galeri.
+ * @param onViewerChanged viewer fullscreen aktif (Main menyembunyikan
+ *   island + nav bawah).
+ * @param onIslandContext label konteks untuk Dynamic Island.
  */
 @Composable
 fun GalleryScreen(
     onEditPhoto: (Uri) -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onViewerChanged: (Boolean) -> Unit = {},
+    onIslandContext: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -205,6 +225,7 @@ fun GalleryScreen(
     var debouncedQuery by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(GallerySort.NEWEST) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
 
     var photos by remember { mutableStateOf<List<GalleryPhoto>>(emptyList()) }
     var albums by remember { mutableStateOf<List<GalleryAlbum>>(emptyList()) }
@@ -392,14 +413,23 @@ fun GalleryScreen(
     }
 
     fun handleBack() {
-        when {
-            viewerPhotoId != null -> viewerPhotoId = null
-            selectionMode -> {
+        when (GalleryHeaderLogic.backAction(
+            viewerOpen = viewerPhotoId != null,
+            selectionMode = selectionMode,
+            searchOpen = searchOpen,
+            albumOpen = selectedAlbum != null,
+        )) {
+            GalleryHeaderLogic.BackAction.CLOSE_VIEWER -> viewerPhotoId = null
+            GalleryHeaderLogic.BackAction.EXIT_SELECTION -> {
                 selectionMode = false
                 selectedIds = emptySet()
             }
-            selectedAlbum != null -> selectedAlbum = null
-            else -> onBack()
+            GalleryHeaderLogic.BackAction.CLOSE_SEARCH -> {
+                searchOpen = false
+                query = ""
+            }
+            GalleryHeaderLogic.BackAction.CLOSE_ALBUM -> selectedAlbum = null
+            GalleryHeaderLogic.BackAction.EXIT -> onBack()
         }
     }
     BackHandler { handleBack() }
@@ -407,159 +437,177 @@ fun GalleryScreen(
     val viewerIndex = photos.indexOfFirst { it.id == viewerPhotoId }
     val viewerPhoto = photos.getOrNull(viewerIndex)
 
+    // Konteks Dynamic Island + status viewer untuk MainActivity.
+    val islandLabel = when {
+        selectionMode -> "${selectedIds.size} dipilih"
+        searchOpen -> "Cari · ${totalCount ?: photos.size} hasil"
+        albumListMode -> "Album · ${albums.size}"
+        selectedAlbum != null -> "${selectedAlbum!!.name} · ${selectedAlbum!!.count}"
+        tab == GalleryTab.FAVORITES -> "Favorit · ${totalCount ?: photos.size}"
+        else -> "Terbaru · ${totalCount ?: photos.size}"
+    }
+    LaunchedEffect(islandLabel) { onIslandContext(islandLabel) }
+    LaunchedEffect(viewerPhotoId != null) { onViewerChanged(viewerPhotoId != null) }
+    DisposableEffect(Unit) { onDispose { onViewerChanged(false) } }
+
     // ---------------------------------------------------------------- UI
     Box(modifier.fillMaxSize().background(Glass.Ink)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
 
-            // Header
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Glass.SpaceSm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // v1.5.1: tombol Kembali header lama dihapus —
-                // navigasi bawah + tombol Back sistem sudah cukup.
-                Column(Modifier.weight(1f).padding(start = Glass.SpaceSm)) {
-                    Text("Galeri", color = Glass.TextPrimary, fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold)
-                    Text(
-                        subtitleText(albumListMode, albums.size, totalCount, photos.size,
-                            accessLevel),
-                        color = Glass.TextMuted, fontSize = 12.sp)
-                }
-                TextAction("Pilih foto") { openPicker() }
-            }
-
-            // Banner akses sebagian (API 34+)
-            if (accessLevel == GalleryAccessLevel.PARTIAL) {
+            // v1.5.3: judul/jumlah diserap Dynamic Island (overlay di
+            // MainActivity); di sini hanya ruang island + SATU baris
+            // tab/aksi yang bertransformasi normal/cari/seleksi/album.
+            // Sebelumnya: header+subtitle, banner, segmen, judul album,
+            // cari+urut, bar seleksi = sampai 6 baris bertumpuk.
+            Spacer(Modifier.height(64.dp)) // ruang island melayang
+            val headerMode = GalleryHeaderLogic.mode(selectionMode, searchOpen)
+            Crossfade(targetState = headerMode,
+                animationSpec = tween(if (reduceMotion) 0 else 240),
+                label = "galleryHeader") { mode ->
                 Row(
-                    Modifier.fillMaxWidth()
-                        .background(Glass.SurfaceRaised)
-                        .padding(horizontal = Glass.EdgePadding),
+                    Modifier.fillMaxWidth().height(48.dp)
+                        .padding(horizontal = Glass.SpaceSm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Sebagian foto tampil.", color = Glass.TextSecondary,
-                        fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    TextAction("Pilih lagi") { requestPermissions() }
-                }
-                HairlineDivider()
-            }
-
-            // Segmen
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = Glass.SpaceMd),
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                GalleryTab.values().forEach { item ->
-                    TextAction(item.labelId, selected = tab == item) {
-                        if (tab != item) {
-                            tab = item
-                            selectedAlbum = null
-                            selectionMode = false
-                            selectedIds = emptySet()
-                            viewerPhotoId = null
+                    when (mode) {
+                        GalleryHeaderMode.SELECTION -> {
+                            IconAction(LarasIcon.CLOSE, "Batal pilih") {
+                                selectionMode = false
+                                selectedIds = emptySet()
+                            }
+                            Text("${selectedIds.size} dipilih",
+                                color = Glass.TextPrimary, fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f))
+                            TextAction("Semua") { selectAll() }
+                            IconAction(LarasIcon.SHARE, "Bagikan",
+                                enabled = selectedIds.isNotEmpty()) {
+                                sharePhotos(context,
+                                    photos.filter { it.id in selectedIds }
+                                        .map { it.contentUri() })
+                            }
+                            IconAction(LarasIcon.TRASH, "Hapus",
+                                color = Glass.Danger,
+                                enabled = selectedIds.isNotEmpty()) {
+                                requestDelete(selectedIds)
+                            }
+                        }
+                        GalleryHeaderMode.SEARCH -> {
+                            val focusRequester = remember { FocusRequester() }
+                            LaunchedEffect(Unit) {
+                                try { focusRequester.requestFocus() }
+                                catch (_: Throwable) {}
+                            }
+                            IconAction(LarasIcon.CHEVRON_LEFT, "Tutup cari") {
+                                searchOpen = false
+                                query = ""
+                            }
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) {
+                                    Text("Cari nama / album", color = Glass.TextMuted,
+                                        fontSize = 15.sp)
+                                }
+                                BasicTextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = Glass.TextPrimary,
+                                        fontSize = 15.sp),
+                                    cursorBrush = SolidColor(Glass.Accent),
+                                    modifier = Modifier.fillMaxWidth()
+                                        .focusRequester(focusRequester)
+                                        .heightIn(min = 48.dp)
+                                        .padding(vertical = 14.dp),
+                                )
+                            }
+                            if (query.isNotEmpty()) {
+                                IconAction(LarasIcon.CLOSE, "Hapus kata cari") {
+                                    query = ""
+                                }
+                            }
+                            SortAction(sort, showSortMenu,
+                                onOpen = { showSortMenu = true },
+                                onDismiss = { showSortMenu = false },
+                                onPick = { sort = it; showSortMenu = false })
+                        }
+                        GalleryHeaderMode.NORMAL -> {
+                            val albumSel = selectedAlbum
+                            if (tab == GalleryTab.ALBUMS && albumSel != null) {
+                                IconAction(LarasIcon.CHEVRON_LEFT, "Kembali ke album") {
+                                    selectedAlbum = null
+                                }
+                                Text(albumSel.name, color = Glass.TextPrimary,
+                                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f))
+                            } else {
+                                BoxWithConstraints(Modifier.weight(1f).height(48.dp)) {
+                                    val tabWidth = maxWidth / GalleryTab.values().size
+                                    val indicatorX by animateDpAsState(
+                                        targetValue = tabWidth * tab.ordinal + 10.dp,
+                                        animationSpec = if (reduceMotion) tween(0)
+                                            else spring(dampingRatio = 0.95f, stiffness = 260f),
+                                        label = "tabIndicator")
+                                    Row(Modifier.fillMaxSize()) {
+                                        GalleryTab.values().forEach { item ->
+                                            Box(
+                                                Modifier.weight(1f).height(48.dp)
+                                                    .clickable {
+                                                        if (tab != item) {
+                                                            tab = item
+                                                            selectedAlbum = null
+                                                            selectionMode = false
+                                                            selectedIds = emptySet()
+                                                            viewerPhotoId = null
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(item.labelId,
+                                                    color = if (tab == item)
+                                                        Glass.AccentSoft
+                                                    else Glass.TextSecondary,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (tab == item)
+                                                        FontWeight.SemiBold
+                                                    else FontWeight.Normal,
+                                                    maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                    Box(Modifier.offset(x = indicatorX)
+                                        .align(Alignment.BottomStart)
+                                        .width(tabWidth - 20.dp).height(2.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Glass.Accent))
+                                }
+                            }
+                            IconAction(LarasIcon.SEARCH, "Cari") { searchOpen = true }
+                            SortAction(sort, showSortMenu,
+                                onOpen = { showSortMenu = true },
+                                onDismiss = { showSortMenu = false },
+                                onPick = { sort = it; showSortMenu = false })
+                            IconAction(LarasIcon.PLUS, "Pilih foto") { openPicker() }
+                            IconAction(LarasIcon.SELECT, "Pilih banyak") {
+                                selectionMode = true
+                            }
                         }
                     }
                 }
             }
             HairlineDivider()
 
-            // Judul album terpilih
-            val albumSel = selectedAlbum
-            if (tab == GalleryTab.ALBUMS && albumSel != null) {
+            // Banner akses sebagian: satu baris ramping kontekstual.
+            if (accessLevel == GalleryAccessLevel.PARTIAL) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = Glass.SpaceSm),
+                    Modifier.fillMaxWidth().height(48.dp)
+                        .background(Glass.SurfaceRaised)
+                        .padding(start = Glass.EdgePadding, end = Glass.SpaceSm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextAction("‹ Album") { selectedAlbum = null }
-                    Text(
-                        albumSel.name, color = Glass.TextPrimary, fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f))
-                    Text("${albumSel.count} foto", color = Glass.TextMuted,
-                        fontSize = 12.sp)
-                }
-            }
-
-            // Cari + urut
-            Row(
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceSm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = {
-                        Text("Cari nama / album", color = Glass.TextMuted, fontSize = 14.sp)
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Glass.Accent,
-                        unfocusedBorderColor = Glass.Hairline,
-                        focusedContainerColor = Glass.SurfaceDeep,
-                        unfocusedContainerColor = Glass.SurfaceDeep,
-                        focusedTextColor = Glass.TextPrimary,
-                        unfocusedTextColor = Glass.TextPrimary,
-                        cursorColor = Glass.Accent,
-                        focusedPlaceholderColor = Glass.TextMuted,
-                        unfocusedPlaceholderColor = Glass.TextMuted,
-                    ),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                )
-                Spacer(Modifier.width(Glass.SpaceSm))
-                Box {
-                    TextAction("${sort.labelId} ▾") { showSortMenu = true }
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false },
-                        containerColor = Glass.SurfaceRaised,
-                    ) {
-                        GallerySort.values().forEach { option ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        option.labelId,
-                                        color = if (option == sort) Glass.AccentSoft
-                                        else Glass.TextPrimary,
-                                        fontSize = 14.sp)
-                                },
-                                onClick = {
-                                    sort = option
-                                    showSortMenu = false
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Bar multi-select
-            if (selectionMode) {
-                Row(
-                    Modifier.fillMaxWidth().background(Glass.SurfaceRaised)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = Glass.SpaceSm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("${selectedIds.size} dipilih", color = Glass.TextPrimary,
-                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = Glass.SpaceSm))
-                    TextAction("Semua") { selectAll() }
-                    TextAction("Bagikan", enabled = selectedIds.isNotEmpty()) {
-                        sharePhotos(context,
-                            photos.filter { it.id in selectedIds }.map { it.contentUri() })
-                    }
-                    TextAction("Hapus", enabled = selectedIds.isNotEmpty()) {
-                        requestDelete(selectedIds)
-                    }
-                    TextAction("Batal") {
-                        selectionMode = false
-                        selectedIds = emptySet()
-                    }
+                    Text("Akses sebagian", color = Glass.TextSecondary,
+                        fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    TextAction("Pilih lagi") { requestPermissions() }
                 }
                 HairlineDivider()
             }
@@ -575,7 +623,7 @@ fun GalleryScreen(
                         secondaryLabel = "Pilih foto",
                         onSecondary = { openPicker() },
                         tertiaryLabel = "Pengaturan",
-                        onTertiary = onOpenSettings,
+                        onTertiary = onOpenAppSettings,
                     )
 
                     loading && photos.isEmpty() && albums.isEmpty() -> Column(
@@ -635,7 +683,7 @@ fun GalleryScreen(
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(3),
                             state = gridState,
-                            contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 2.dp,
+                            contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 2.dp,
                                 bottom = Glass.NavContentClearance + Glass.SpaceSm),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -694,8 +742,10 @@ fun GalleryScreen(
         // Viewer fullscreen
         AnimatedVisibility(
             visible = viewerPhoto != null,
-            enter = fadeIn(if (reduceMotion) tween(0) else Motion.fadeTween),
-            exit = fadeOut(if (reduceMotion) tween(0) else Motion.fadeTween),
+            enter = if (reduceMotion) fadeIn(tween(0)) else
+                fadeIn(tween(220)) + scaleIn(tween(260), initialScale = 0.96f),
+            exit = if (reduceMotion) fadeOut(tween(0)) else
+                fadeOut(tween(180)) + scaleOut(tween(200), targetScale = 0.97f),
         ) {
             if (viewerPhoto != null) {
                 GalleryViewer(
@@ -730,6 +780,34 @@ private const val PAGE_SIZE = GalleryRepository.DEFAULT_PAGE_SIZE
 private const val LOAD_MORE_THRESHOLD = 24
 private const val THUMB_PX = 384
 
+/** Aksi urut ringkas: ikon + menu, tanpa baris permanen. */
+@Composable
+private fun SortAction(
+    sort: GallerySort,
+    expanded: Boolean,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    onPick: (GallerySort) -> Unit,
+) {
+    Box {
+        IconAction(LarasIcon.SORT, "Urut: ${sort.labelId}") { onOpen() }
+        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss,
+            containerColor = Glass.SurfaceRaised) {
+            GallerySort.values().forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Text(option.labelId,
+                            color = if (option == sort) Glass.AccentSoft
+                            else Glass.TextPrimary, fontSize = 14.sp)
+                    },
+                    onClick = { onPick(option) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ sel
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -751,10 +829,9 @@ private fun PhotoCell(
     }
     Box(
         Modifier.aspectRatio(1f)
-            .clip(RoundedCornerShape(4.dp))
             .background(Glass.SurfaceDeep)
             .then(
-                if (selected) Modifier.border(2.dp, Glass.Accent, RoundedCornerShape(4.dp))
+                if (selected) Modifier.border(2.dp, Glass.Accent)
                 else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .semantics { contentDescription = photo.displayName },
@@ -769,10 +846,12 @@ private fun PhotoCell(
             )
         }
         if (photo.isFavorite) {
-            Text(
-                "★", color = Glass.AccentSoft, fontSize = 14.sp,
-                modifier = Modifier.align(Alignment.BottomStart)
-                    .padding(start = 6.dp, bottom = 4.dp))
+            Box(Modifier.align(Alignment.BottomStart).padding(6.dp).size(20.dp)
+                .clip(CircleShape).background(Glass.Ink.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center) {
+                LarasGlyph(LarasIcon.STAR_FILLED, Glass.AccentSoft,
+                    Modifier.size(12.dp))
+            }
         }
         if (selectionMode) {
             Box(
@@ -783,8 +862,7 @@ private fun PhotoCell(
                 contentAlignment = Alignment.Center,
             ) {
                 if (selected) {
-                    Text("✓", color = Glass.OnAccent, fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold)
+                    LarasGlyph(LarasIcon.CHECK, Glass.OnAccent, Modifier.size(14.dp))
                 }
             }
         }
@@ -805,12 +883,12 @@ private fun AlbumRow(
         if (bitmap == null) bitmap = loader.load(uri, THUMB_PX, THUMB_PX)
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable { onClick() }
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { onClick() }
             .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceSm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(56.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.size(48.dp).clip(RoundedCornerShape(6.dp))
                 .background(Glass.SurfaceDeep),
         ) {
             val bmp = bitmap
@@ -859,6 +937,7 @@ private fun GalleryViewer(
     }
 
     // Zoom/pan direset tiap ganti foto.
+    var dragX by remember(photo.id) { mutableStateOf(0f) }
     var scale by remember(photo.id) { mutableStateOf(1f) }
     var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
@@ -882,8 +961,26 @@ private fun GalleryViewer(
                     modifier = Modifier.fillMaxSize()
                         .graphicsLayer(
                             scaleX = scale, scaleY = scale,
-                            translationX = offset.x, translationY = offset.y)
+                            translationX = offset.x + dragX * 0.35f,
+                            translationY = offset.y)
                         .transformable(transformState)
+                        // Geser horizontal antar foto saat tidak zoom;
+                        // detector dalam (setelah transformable) agar
+                        // menang di main pass untuk satu jari.
+                        .pointerInput(photo.id, scale <= 1f) {
+                            if (scale <= 1f) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        when {
+                                            dragX > 90f && hasPrevious -> onPrevious()
+                                            dragX < -90f && hasNext -> onNext()
+                                        }
+                                        dragX = 0f
+                                    },
+                                    onDragCancel = { dragX = 0f },
+                                ) { _, amount -> dragX += amount }
+                            }
+                        }
                         .pointerInput(photo.id) {
                             detectTapGestures(onDoubleTap = {
                                 if (scale > 1f) {
@@ -909,10 +1006,12 @@ private fun GalleryViewer(
                 .padding(horizontal = Glass.SpaceSm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextAction("‹ Tutup") { onClose() }
+            IconAction(LarasIcon.CLOSE, "Tutup") { onClose() }
             Spacer(Modifier.weight(1f))
-            TextAction("‹", enabled = hasPrevious) { onPrevious() }
-            TextAction("›", enabled = hasNext) { onNext() }
+            IconAction(LarasIcon.CHEVRON_LEFT, "Foto sebelumnya",
+                enabled = hasPrevious) { onPrevious() }
+            IconAction(LarasIcon.CHEVRON_RIGHT, "Foto berikutnya",
+                enabled = hasNext) { onNext() }
         }
 
         // Info ringkas + aksi
@@ -921,8 +1020,7 @@ private fun GalleryViewer(
                 .background(Glass.SurfaceDeep.copy(alpha = 0.94f))
                 .navigationBarsPadding()
                 .padding(start = Glass.EdgePadding, end = Glass.EdgePadding,
-                    top = Glass.SpaceSm,
-                    bottom = Glass.SpaceSm + Glass.NavContentClearance),
+                    top = Glass.SpaceSm, bottom = Glass.SpaceSm),
         ) {
             Text(photo.displayName, color = Glass.TextPrimary, fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1,
@@ -937,16 +1035,37 @@ private fun GalleryViewer(
                 color = Glass.TextMuted, fontSize = 12.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextAction("Edit", selected = true) { onEdit() }
-                TextAction("Bagikan") { onShare() }
-                TextAction(if (photo.isFavorite) "★ Favorit" else "☆ Favorit") { onFavorite() }
-                TextAction("Hapus") { onDelete() }
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically) {
+                ViewerAction(LarasIcon.PENCIL, "Edit", Glass.AccentSoft) { onEdit() }
+                ViewerAction(LarasIcon.SHARE, "Bagikan", Glass.TextPrimary) { onShare() }
+                ViewerAction(
+                    if (photo.isFavorite) LarasIcon.STAR_FILLED else LarasIcon.STAR,
+                    "Favorit",
+                    if (photo.isFavorite) Glass.AccentSoft else Glass.TextPrimary,
+                ) { onFavorite() }
+                ViewerAction(LarasIcon.TRASH, "Hapus", Glass.Danger) { onDelete() }
             }
         }
+    }
+}
+
+/** Aksi viewer: ikon + label kecil, target 56dp. */
+@Composable
+private fun ViewerAction(
+    icon: LarasIcon, label: String,
+    color: androidx.compose.ui.graphics.Color, onClick: () -> Unit,
+) {
+    Column(
+        Modifier.width(72.dp).heightIn(min = 56.dp).clickable { onClick() }
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        LarasGlyph(icon, color)
+        Spacer(Modifier.height(3.dp))
+        Text(label, color = color, fontSize = 11.sp)
     }
 }
 
@@ -1002,18 +1121,6 @@ private fun GalleryMessageState(
 }
 
 // --------------------------------------------------------------- helpers
-
-private fun subtitleText(
-    albumListMode: Boolean,
-    albumCount: Int,
-    totalCount: Int?,
-    loadedCount: Int,
-    accessLevel: GalleryAccessLevel,
-): String {
-    val base = if (albumListMode) "$albumCount album"
-    else "${totalCount ?: loadedCount} foto"
-    return if (accessLevel == GalleryAccessLevel.PARTIAL) "$base • sebagian" else base
-}
 
 private fun emptyGridText(tab: GalleryTab, query: String): String = when {
     query.isNotBlank() -> "Tidak ada foto cocok."

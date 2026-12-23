@@ -1,27 +1,67 @@
 package com.df4tech.frameai
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.df4tech.frameai.data.CrashReporter
@@ -30,14 +70,37 @@ import com.df4tech.frameai.feature.camera.CameraViewModel
 import com.df4tech.frameai.feature.editor.EditorScreen
 import com.df4tech.frameai.feature.gallery.GalleryScreen
 import com.df4tech.frameai.feature.settings.AboutScreen
+import com.df4tech.frameai.feature.settings.SettingsMenuPanel
 import com.df4tech.frameai.feature.settings.SettingsScreen
 import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.GlassToolbar
+import com.df4tech.frameai.ui.IconAction
+import com.df4tech.frameai.ui.BottomNavGeometry
+import com.df4tech.frameai.ui.IslandGeometry
+import com.df4tech.frameai.ui.IslandKind
+import com.df4tech.frameai.ui.IslandLogic
+import com.df4tech.frameai.ui.LarasGlyph
+import com.df4tech.frameai.ui.LarasIcon
+import com.df4tech.frameai.ui.MorphMath
+import com.df4tech.frameai.ui.MotionTuning
+import com.df4tech.frameai.ui.MorphRect
+import com.df4tech.frameai.ui.SettingsCategory
+import com.df4tech.frameai.ui.SettingsPanelGeometry
+import com.df4tech.frameai.ui.SettingsPanelStage
+import com.df4tech.frameai.ui.SettingsPanelState
 import com.df4tech.frameai.ui.TextAction
+import com.df4tech.frameai.ui.centeredTextStyle
 import com.df4tech.frameai.ui.rememberReduceMotion
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/** Destinasi utama v1.5.0: Kamera | Galeri | Pengaturan (+ Tentang). */
-private enum class Destination { CAMERA, GALLERY, SETTINGS, ABOUT }
+/** Destinasi utama v1.5.3: Kamera | Galeri. Pengaturan bukan destinasi:
+ *  ia morph dari Dynamic Island di atas layar asal. */
+private enum class Destination { CAMERA, GALLERY }
+
+private val MorphEnterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+private val MorphExitEasing = CubicBezierEasing(0.3f, 0f, 0f, 1f)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,65 +124,584 @@ class MainActivity : ComponentActivity() {
                 val modelDownload by vm.modelDownload.collectAsStateWithLifecycle()
                 var destination by remember { mutableStateOf(Destination.CAMERA) }
                 val reduceMotion = rememberReduceMotion()
+                val scope = rememberCoroutineScope()
+                val density = LocalDensity.current
 
-                BackHandler(enabled = editor.open) { vm.closeEditor() }
-                BackHandler(enabled = !editor.open && destination != Destination.CAMERA) {
-                    destination = if (destination == Destination.ABOUT)
-                        Destination.SETTINGS else Destination.CAMERA
+                // ---- Dynamic Island + panel Pengaturan dua tahap ----
+                // v1.5.6: ⋮ -> panel ±1/4 layar (subkategori) ->
+                // ±1/2 layar (isi). Tidak pernah fullscreen.
+                var panelState by remember { mutableStateOf(SettingsPanelState()) }
+                val overlayMounted =
+                    panelState.stage != SettingsPanelStage.CLOSED
+                var islandBounds by remember { mutableStateOf<MorphRect?>(null) }
+                var rootSize by remember { mutableStateOf(IntSize.Zero) }
+
+                var flash by remember { mutableStateOf(false) }
+                var grid by remember { mutableStateOf(false) }
+                var lensRequest by remember { mutableStateOf(0) }
+                var islandExpanded by remember { mutableStateOf(false) }
+                var galleryLabel by remember { mutableStateOf("Galeri") }
+                var viewerOpen by remember { mutableStateOf(false) }
+
+                // Pesan transien island: selesai AI / simpan (bukan spam —
+                // hanya transisi busy->selesai, tampil 2,8 detik).
+                var transient by remember { mutableStateOf<String?>(null) }
+                var transientKey by remember { mutableStateOf(0) }
+                var prevAiBusy by remember { mutableStateOf<String?>(null) }
+                var prevSaving by remember { mutableStateOf(false) }
+                LaunchedEffect(editor.aiBusy, editor.saving) {
+                    val finished = (prevAiBusy != null && editor.aiBusy == null) ||
+                        (prevSaving && !editor.saving)
+                    if (finished && !editor.message.isNullOrBlank()) {
+                        transient = editor.message
+                        transientKey++
+                    }
+                    prevAiBusy = editor.aiBusy
+                    prevSaving = editor.saving
+                }
+                LaunchedEffect(transientKey) {
+                    if (transientKey > 0) {
+                        delay(2800)
+                        transient = null
+                    }
                 }
 
-                Box(Modifier.fillMaxSize()) {
+                fun openSettings() {
+                    islandExpanded = false
+                    panelState = panelState.onDots()
+                }
+                fun closeSettings() { panelState = panelState.onClose() }
+                fun panelBack() { panelState = panelState.onBack() }
+
+                val aiLabel = when (editor.aiBusy) {
+                    "upscale" -> "Upscale"; "denoise" -> "Denoise"
+                    "deblur" -> "Deblur"; "colorize" -> "Colorize"
+                    "erase" -> "Hapus objek"; "inpaint" -> "Pengganggu tepi"
+                    null -> null; else -> editor.aiBusy
+                }
+                val downloadProgress = modelDownload
+                    ?.substringAfter("|")?.toFloatOrNull()
+                val cameraState by vm.state.collectAsStateWithLifecycle()
+                val appSettings by vm.settings.collectAsStateWithLifecycle()
+                val idleLabel = when {
+                    destination != Destination.CAMERA -> galleryLabel
+                    // v1.5.6 indikator Adaptif jujur di island.
+                    cameraState.adaptiveProgress != null ->
+                        cameraState.adaptiveProgress!!
+                    cameraState.adaptiveActive ->
+                        "Adaptif · cahaya rendah"
+                    else -> IslandLogic.cameraIdleLabel(flash, grid)
+                }
+                val island = IslandLogic.resolve(
+                    viewerOpen = viewerOpen,
+                    editorOpen = editor.open,
+                    aiBusyLabel = aiLabel,
+                    aiProgress = editor.aiProgress,
+                    aiCancelling = editor.aiCancelling,
+                    saving = editor.saving,
+                    downloadProgress = downloadProgress,
+                    transient = transient,
+                    idleLabel = idleLabel,
+                )
+                LaunchedEffect(island.kind, destination) {
+                    if (island.kind != IslandKind.IDLE ||
+                        destination != Destination.CAMERA) islandExpanded = false
+                }
+
+                Box(Modifier.fillMaxSize()
+                    .onSizeChanged { rootSize = it }) {
                     Crossfade(targetState = destination,
-                        animationSpec = tween(if (reduceMotion) 0 else 220),
+                        animationSpec = tween(if (reduceMotion) 0 else MotionTuning.DESTINATION_MS),
                         label = "destination") { dest ->
                         when (dest) {
                             Destination.CAMERA -> CameraScreen(vm,
-                                onOpenGallery = { destination = Destination.GALLERY })
+                                onOpenGallery = { destination = Destination.GALLERY },
+                                flash = flash, grid = grid,
+                                lensRequest = lensRequest,
+                                horizonAssist = appSettings.horizonAssist,
+                                previewStabilize =
+                                    appSettings.previewStabilize,
+                                onFlashUnavailable = { flash = false })
                             Destination.GALLERY -> GalleryScreen(
                                 onEditPhoto = { uri -> vm.openEditor(uri) },
-                                onOpenSettings = { destination = Destination.SETTINGS },
-                                onBack = { destination = Destination.CAMERA })
-                            Destination.SETTINGS -> SettingsScreen(
-                                models = models, modelDownload = modelDownload,
-                                onResetLearning = { vm.resetLearning() },
-                                onDownloadModel = { vm.downloadModel(it) },
-                                onDownloadAllModels = { vm.downloadAllModels() },
-                                onCancelDownload = { vm.cancelModelDownload() },
-                                onDeleteModel = { vm.deleteModel(it) },
-                                onOpenAbout = { destination = Destination.ABOUT })
-                            Destination.ABOUT -> AboutScreen()
+                                onOpenAppSettings = {
+                                    try {
+                                        startActivity(Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", packageName, null)))
+                                    } catch (_: Throwable) {}
+                                },
+                                onBack = { destination = Destination.CAMERA },
+                                onViewerChanged = { viewerOpen = it },
+                                onIslandContext = { galleryLabel = it })
                         }
                     }
-                    // Editor bersama: dibuka dari kamera maupun galeri,
-                    // pipeline + simpan yang sama, state terjaga di VM.
+                    // Editor bersama di atas destinasi.
                     AnimatedVisibility(visible = editor.open,
                         enter = if (reduceMotion) fadeIn() else
                             slideInVertically(spring(stiffness = 260f)) { it / 6 } + fadeIn(),
                         exit = if (reduceMotion) fadeOut() else
                             slideOutVertically(spring(stiffness = 300f)) { it / 6 } + fadeOut()) {
-                        EditorScreen(vm, editor)
+                        // v1.5.9: komposisi editor lahir ulang per sesi
+                        // agar tab/showResult sesi lama tidak terbawa.
+                        key(editor.sessionId) { EditorScreen(vm, editor) }
                     }
-                    // Navigasi bawah kaca melayang (zona jempol), sembunyi
-                    // saat editor terbuka agar foto jadi prioritas.
-                    if (!editor.open) {
+
+                    // Back editor didaftarkan setelah konten galeri agar
+                    // menang atas BackHandler internal galeri (LIFO).
+                    BackHandler(enabled = editor.open) { vm.closeEditor() }
+
+                    // Navigasi bawah: Kamera | Galeri saja (Atur dihapus,
+                    // Pengaturan pindah ke titik tiga island).
+                    AnimatedVisibility(
+                        visible = !editor.open && !viewerOpen && !overlayMounted,
+                        enter = fadeIn(tween(if (reduceMotion) 0 else 200)),
+                        exit = fadeOut(tween(if (reduceMotion) 0 else 150)),
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    ) {
+                        // v1.5.4: dua segmen SAMA LEBAR (weight 1f/1f),
+                        // teks tepat di tengah segmen, indikator pill
+                        // brass bergeser di belakang segmen aktif.
+                        // Lebar 232→256dp: segmen dalam 120dp tiap sisi,
+                        // target sentuh sama besar, tinggi tetap 56dp
+                        // sehingga clearance shutter/grid tidak berubah.
                         GlassToolbar(
-                            Modifier.align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 56.dp, vertical = Glass.NavBottomMargin)
-                                .fillMaxWidth()
+                            Modifier.navigationBarsPadding()
+                                .padding(bottom = Glass.NavBottomMargin)
+                                .width(BottomNavGeometry.BAR_WIDTH_DP.dp)
                         ) {
-                            TextAction("Kamera",
-                                selected = destination == Destination.CAMERA) {
-                                destination = Destination.CAMERA
+                            Box(Modifier.weight(1f).height(48.dp)) {
+                                // v1.5.6: SATU fraksi perjalanan
+                                // menggerakkan pill DAN interpolasi
+                                // warna teks. Sebelumnya warna/bobot
+                                // teks berganti seketika saat ketuk
+                                // sementara pill masih menyeberang:
+                                // label tujuan gelap di atas kaca
+                                // gelap dan label asal terang di atas
+                                // brass, tepi pill terlihat memotong
+                                // teks di tengah (laporan user).
+                                // Damping kritis + jepit geometri:
+                                // pill utuh, tidak keluar bar.
+                                val navFraction by animateFloatAsState(
+                                    targetValue = destination.ordinal.toFloat(),
+                                    animationSpec = if (reduceMotion) tween(0)
+                                        else spring(
+                                            dampingRatio =
+                                                MotionTuning.NAV_INDICATOR_DAMPING,
+                                            stiffness =
+                                                MotionTuning.NAV_INDICATOR_STIFFNESS),
+                                    label = "navFraction")
+                                val indicatorX = (BottomNavGeometry
+                                    .indicatorXForFraction(navFraction)
+                                    - BottomNavGeometry.BAR_PADDING_DP).dp
+                                Box(
+                                    Modifier.offset(x = indicatorX)
+                                        .align(Alignment.CenterStart)
+                                        .width(BottomNavGeometry
+                                            .indicatorWidthDp().dp)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Glass.Accent))
+                                Row(Modifier.fillMaxSize()) {
+                                    listOf(
+                                        Destination.CAMERA to "Kamera",
+                                        Destination.GALLERY to "Galeri",
+                                    ).forEach { (dest, label) ->
+                                        val active = destination == dest
+                                        Box(
+                                            Modifier.weight(1f).fillMaxHeight()
+                                                .semantics {
+                                                    contentDescription = label
+                                                    role = Role.Tab
+                                                    selected = active
+                                                }
+                                                .clickable { destination = dest },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            // Warna mengikuti fraksi yang
+                                            // sama dengan pill; bobot tetap
+                                            // SemiBold dua sisi agar lebar
+                                            // teks tidak melompat di tengah
+                                            // perjalanan.
+                                            Text(label,
+                                                color = lerp(
+                                                    Glass.TextSecondary,
+                                                    Glass.OnAccent,
+                                                    BottomNavGeometry
+                                                        .labelActiveFraction(
+                                                            dest.ordinal,
+                                                            navFraction)),
+                                                style = centeredTextStyle(13.sp),
+                                                fontWeight = FontWeight.SemiBold,
+                                                letterSpacing = 0.5.sp,
+                                                maxLines = 1)
+                                        }
+                                    }
+                                }
                             }
-                            TextAction("Galeri",
-                                selected = destination == Destination.GALLERY) {
-                                destination = Destination.GALLERY
+                        }
+                    }
+
+                    // ---- Dynamic Island ----
+                    // Tetap ter-compose saat morph (alpha 0) agar bounds
+                    // hidup untuk morph balik; tidak menghalangi sentuhan
+                    // di luar pill-nya sendiri.
+                    if (island.visible || overlayMounted) {
+                        val islandAlpha = if (overlayMounted) 0f else 1f
+                        Box(
+                            Modifier.align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+                                .graphicsLayer { alpha = islandAlpha }
+                                .onGloballyPositioned { coords ->
+                                    val pos = coords.positionInRoot()
+                                    islandBounds = MorphRect(
+                                        pos.x, pos.y,
+                                        pos.x + coords.size.width,
+                                        pos.y + coords.size.height)
+                                }
+                                .clip(RoundedCornerShape(50))
+                                .background(Glass.panelBrush(0.88f))
+                                .border(1.dp, Glass.Hairline, RoundedCornerShape(50))
+                                .animateContentSize(
+                                    if (reduceMotion) tween(1)
+                                    else spring(
+                                        dampingRatio =
+                                            MotionTuning.ISLAND_SPRING_DAMPING,
+                                        stiffness =
+                                            MotionTuning.ISLAND_SPRING_STIFFNESS),
+                                    // Pill tumbuh/menyusut simetris dari
+                                    // tengah layar, label tidak melompat
+                                    // menyamping antar-state.
+                                    alignment = Alignment.Center),
+                        ) {
+                            // v1.5.5: zona kiri selebar zona aksi kanan
+                            // (48dp) DAN terisi penyeimbang visual —
+                            // mark reticle brass (idle/transien) atau
+                            // titik status (AI/simpan/unduh) tepat di
+                            // pusatnya, mencerminkan pusat ⋮/× kanan.
+                            // Divider v1.5.4 dihapus: itu yang membuat
+                            // kanan terasa berat/ramai.
+                            val rightZone = IslandGeometry.rightZoneDp(
+                                island.showDots, island.canCancel)
+                            Row(
+                                Modifier.height(48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier.width(rightZone.dp)
+                                        .height(48.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Crossfade(
+                                        targetState = island.kind,
+                                        animationSpec = tween(
+                                            if (reduceMotion) 0
+                                            else MotionTuning
+                                                .ISLAND_CONTENT_IN_MS),
+                                        label = "islandMark",
+                                    ) { kind ->
+                                        if (kind == IslandKind.AI_BUSY ||
+                                            kind == IslandKind.SAVING ||
+                                            kind == IslandKind.DOWNLOADING) {
+                                            Box(Modifier.size(9.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(Glass.Accent))
+                                        } else {
+                                            LarasGlyph(LarasIcon.MARK,
+                                                Glass.Accent)
+                                        }
+                                    }
+                                }
+                                // Area konten tengah minimum 72dp:
+                                // label pendek tidak menempel mark/⋮,
+                                // pill idle minimum 168dp, napas
+                                // simetris kiri-kanan.
+                                Box(
+                                    Modifier.widthIn(
+                                        min = IslandGeometry
+                                            .CONTENT_MIN_WIDTH_DP.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                AnimatedContent(
+                                    targetState = island.kind to
+                                        if (island.kind == IslandKind.IDLE) destination
+                                        else null,
+                                    transitionSpec = {
+                                        fadeIn(tween(if (reduceMotion) 0
+                                            else MotionTuning.ISLAND_CONTENT_IN_MS)) togetherWith
+                                            fadeOut(tween(if (reduceMotion) 0
+                                                else MotionTuning.ISLAND_CONTENT_OUT_MS))
+                                    },
+                                    label = "islandContent",
+                                ) { (kind, _) ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        // Titik status kini di zona kiri
+                                        // (penyeimbang), bukan di dalam
+                                        // konten yang menggeser pusat teks.
+                                        if (islandExpanded && kind == IslandKind.IDLE &&
+                                            destination == Destination.CAMERA) {
+                                            Box(
+                                                Modifier.height(48.dp)
+                                                    .clickable {
+                                                        islandExpanded = false
+                                                    },
+                                                contentAlignment =
+                                                    Alignment.Center,
+                                            ) {
+                                                Text("LARAS",
+                                                    color = Glass.TextMuted,
+                                                    style = centeredTextStyle(11.sp),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    letterSpacing = 2.sp,
+                                                    modifier = Modifier.offset(
+                                                        x = IslandGeometry
+                                                            .opticalShiftDp(2f).dp,
+                                                        y = IslandGeometry
+                                                            .TEXT_OPTICAL_OFFSET_DP.dp))
+                                            }
+                                            TextAction("Grid", selected = grid) {
+                                                grid = !grid
+                                            }
+                                            TextAction("Flash", selected = flash) {
+                                                flash = !flash
+                                            }
+                                            TextAction("Putar") { lensRequest++ }
+                                        } else {
+                                            // v1.5.6: target sentuh 48dp
+                                            // dari Box, teks di pusat
+                                            // optik (tanpa padding
+                                            // vertikal/fontPadding yang
+                                            // mendorong glif ke bawah).
+                                            Box(
+                                                Modifier.height(48.dp)
+                                                    .clickable(
+                                                        enabled = kind == IslandKind.IDLE &&
+                                                            destination == Destination.CAMERA &&
+                                                            !overlayMounted,
+                                                    ) { islandExpanded = true },
+                                                contentAlignment =
+                                                    Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    island.label,
+                                                    color = Glass.TextPrimary,
+                                                    style = centeredTextStyle(13.sp),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    letterSpacing = 0.5.sp,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 1,
+                                                    overflow = androidx.compose.ui.text
+                                                        .style.TextOverflow.Ellipsis,
+                                                    modifier = Modifier
+                                                        .offset(
+                                                            x = IslandGeometry
+                                                                .opticalShiftDp(0.5f).dp,
+                                                            y = IslandGeometry
+                                                                .TEXT_OPTICAL_OFFSET_DP.dp)
+                                                        .widthIn(max = 220.dp),
+                                                )
+                                            }
+                                            IslandLogic.percentText(island.progress)
+                                                ?.let { pct ->
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(pct, color = Glass.AccentSoft,
+                                                        style = centeredTextStyle(13.sp),
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.offset(
+                                                            y = IslandGeometry
+                                                                .TEXT_OPTICAL_OFFSET_DP.dp))
+                                                }
+                                        }
+                                    }
+                                }
+                                }
+                                if (island.canCancel && !overlayMounted) {
+                                    IconAction(LarasIcon.CLOSE,
+                                        if (island.kind == IslandKind.AI_BUSY)
+                                            "Batalkan proses" else "Batalkan unduhan",
+                                        color = Glass.Danger) {
+                                        if (island.kind == IslandKind.AI_BUSY)
+                                            vm.cancelAi()
+                                        else vm.cancelModelDownload()
+                                    }
+                                } else if (island.canCancel) {
+                                    // Placeholder selebar × agar bounds pill
+                                    // stabil selama morph Pengaturan.
+                                    Spacer(Modifier.width(
+                                        IslandGeometry.CANCEL_ZONE_DP.dp))
+                                } else if (!island.showDots) {
+                                    Spacer(Modifier.width(
+                                        IslandGeometry.PLAIN_ZONE_DP.dp))
+                                }
+                                if (island.showDots) {
+                                    // Tanpa divider (v1.5.5): mark kiri
+                                    // adalah padanan visual ⋮, divider
+                                    // hanya menambah bobot kanan.
+                                    Box(
+                                        Modifier.size(48.dp)
+                                            .semantics {
+                                                contentDescription = "Pengaturan"
+                                                role = Role.Button
+                                            }
+                                            .clickable(enabled = !overlayMounted) {
+                                                openSettings()
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        LarasGlyph(LarasIcon.DOTS, Glass.TextPrimary)
+                                    }
+                                }
                             }
-                            TextAction("Atur",
-                                selected = destination == Destination.SETTINGS ||
-                                    destination == Destination.ABOUT) {
-                                destination = Destination.SETTINGS
+                        }
+                    }
+
+                    // ---- Panel Pengaturan dua tahap (v1.5.6) ----
+                    if (overlayMounted) {
+                        BackHandler(enabled = overlayMounted) { panelBack() }
+                        val screenW = with(density) { rootSize.width.toDp() }
+                        val screenH = with(density) { rootSize.height.toDp() }
+                        val targetW = SettingsPanelGeometry
+                            .panelWidthDp(screenW.value).dp
+                        val targetH = SettingsPanelGeometry.panelHeightDp(
+                            panelState.stage, screenH.value).dp
+                        // Jendela dulu: ukuran spring selaras tempo
+                        // island; isi menyusul alpha tertunda.
+                        val panelW by androidx.compose.animation.core
+                            .animateDpAsState(targetW,
+                                animationSpec = if (reduceMotion) tween(0)
+                                    else spring(dampingRatio = 0.92f,
+                                        stiffness = 220f),
+                                label = "panelW")
+                        val panelH by androidx.compose.animation.core
+                            .animateDpAsState(targetH,
+                                animationSpec = if (reduceMotion) tween(0)
+                                    else spring(dampingRatio = 0.92f,
+                                        stiffness = 220f),
+                                label = "panelH")
+                        val contentAlpha by androidx.compose.animation.core
+                            .animateFloatAsState(
+                                targetValue = 1f,
+                                animationSpec = if (reduceMotion) tween(0)
+                                    else tween(240, delayMillis = 160),
+                                label = "panelContent")
+                        // Scrim sangat ringan; ketuk luar = balik
+                        // berjenjang. Layar belakang tetap terlihat.
+                        Box(Modifier.fillMaxSize()
+                            .background(Glass.Ink.copy(alpha = 0.18f))
+                            .clickable { panelBack() })
+                        Box(
+                            Modifier.align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = SettingsPanelGeometry
+                                    .TOP_MARGIN_DP.dp)
+                                .width(panelW).height(panelH)
+                                .clip(RoundedCornerShape(
+                                    SettingsPanelGeometry.CORNER_RADIUS_DP.dp))
+                                .background(Glass.panelBrush(0.94f))
+                                .border(1.dp, Glass.Hairline,
+                                    RoundedCornerShape(
+                                        SettingsPanelGeometry.CORNER_RADIUS_DP.dp))
+                                .clickable(enabled = false) {},
+                        ) {
+                            Column(Modifier.fillMaxSize()
+                                .graphicsLayer { alpha = contentAlpha }) {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .padding(horizontal = Glass.SpaceSm),
+                                    verticalAlignment =
+                                        Alignment.CenterVertically,
+                                ) {
+                                    if (panelState.stage ==
+                                        SettingsPanelStage.CONTENT) {
+                                        IconAction(LarasIcon.CHEVRON_LEFT,
+                                            "Kembali ke subkategori") {
+                                            panelBack()
+                                        }
+                                    } else {
+                                        Spacer(Modifier.width(48.dp))
+                                    }
+                                    Text(
+                                        if (panelState.stage ==
+                                            SettingsPanelStage.CONTENT)
+                                            panelState.category?.labelId
+                                                ?: "Pengaturan"
+                                        else "Pengaturan",
+                                        color = Glass.TextPrimary,
+                                        style = centeredTextStyle(15.sp),
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.weight(1f)
+                                            .offset(y = IslandGeometry
+                                                .TEXT_OPTICAL_OFFSET_DP.dp),
+                                    )
+                                    IconAction(LarasIcon.CLOSE,
+                                        "Tutup pengaturan") {
+                                        closeSettings()
+                                    }
+                                }
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    when (panelState.stage) {
+                                        SettingsPanelStage.MENU ->
+                                            SettingsMenuPanel { cat ->
+                                                panelState =
+                                                    panelState.onCategory(cat)
+                                            }
+                                        SettingsPanelStage.CONTENT -> {
+                                            val cat = panelState.category
+                                            if (cat ==
+                                                SettingsCategory.TENTANG) {
+                                                AboutScreen(
+                                                    onBack = { panelBack() },
+                                                    embedded = true)
+                                            } else if (cat != null) {
+                                                SettingsScreen(
+                                                    models = models,
+                                                    modelDownload =
+                                                        modelDownload,
+                                                    onResetLearning = {
+                                                        vm.resetLearning() },
+                                                    onDownloadModel = {
+                                                        vm.downloadModel(it) },
+                                                    onDownloadAllModels = {
+                                                        vm.downloadAllModels() },
+                                                    onCancelDownload = {
+                                                        vm.cancelModelDownload() },
+                                                    onDeleteModel = {
+                                                        vm.deleteModel(it) },
+                                                    onOpenAbout = {
+                                                        panelState = panelState
+                                                            .onCategory(
+                                                                SettingsCategory
+                                                                    .TENTANG)
+                                                    },
+                                                    onClose = {
+                                                        closeSettings() },
+                                                    adaptiveLowLight =
+                                                        appSettings
+                                                            .adaptiveLowLight,
+                                                    onAdaptiveLowLight = {
+                                                        vm.setAdaptiveLowLight(it)
+                                                    },
+                                                    horizonAssist =
+                                                        appSettings
+                                                            .horizonAssist,
+                                                    onHorizonAssist = {
+                                                        vm.setHorizonAssist(it)
+                                                    },
+                                                    previewStabilize =
+                                                        appSettings
+                                                            .previewStabilize,
+                                                    onPreviewStabilize = {
+                                                        vm.setPreviewStabilize(it)
+                                                    },
+                                                    category = cat)
+                                            }
+                                        }
+                                        SettingsPanelStage.CLOSED -> {}
+                                    }
+                                }
                             }
                         }
                     }
@@ -142,5 +724,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+/** Clip permukaan morph: outline persegi membulat yang mengembang. */
+private class MorphClipShape(
+    private val bounds: MorphRect,
+    private val progress: Float,
+    private val reduceMotion: Boolean,
+) : Shape {
+    override fun createOutline(
+        size: Size, layoutDirection: LayoutDirection, density: Density,
+    ): Outline {
+        if (reduceMotion || progress >= 1f) {
+            return Outline.Rectangle(
+                androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
+        }
+        val rect = MorphMath.surfaceRect(bounds, size.width, size.height, progress)
+        val radius = MorphMath.cornerRadius(bounds, progress)
+        return Outline.Rounded(RoundRect(
+            left = rect.left, top = rect.top,
+            right = rect.right, bottom = rect.bottom,
+            cornerRadius = CornerRadius(radius, radius)))
     }
 }
