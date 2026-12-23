@@ -14,7 +14,6 @@ android {
         versionName = "1.5.9"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
-    }
     buildTypes {
         release { isMinifyEnabled = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
         debug { isMinifyEnabled = false }
