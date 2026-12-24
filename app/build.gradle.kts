@@ -10,8 +10,8 @@ android {
         applicationId = "com.df4tech.frameai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 28
-        versionName = "1.5.14"
+        versionCode = 30
+        versionName = "1.5.16"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     buildTypes {

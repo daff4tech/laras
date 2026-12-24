@@ -22,7 +22,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -82,13 +90,31 @@ object Glass {
     /** Hairline pemisah/tepi: putih hangat sangat tipis. */
     val Hairline = Color(0xFFF5F0E6).copy(alpha = 0.14f)
 
-    val RadiusLarge = 20.dp
-    val RadiusMedium = 14.dp
-    val RadiusPill = 50.dp
+    // Radius satu sumber di FrameRadius (v1.5.15: duplikasi token
+    // Glass.Radius* vs FrameRadius.* dihapus, nama lama tetap ada
+    // sebagai alias agar pemanggil tidak berubah perilaku).
+    val RadiusLarge get() = FrameRadius.Large
+    val RadiusMedium get() = FrameRadius.Medium
+    val RadiusPill get() = FrameRadius.Pill
+
+    // ---- Alpha permukaan/scrim (v1.5.15) ----
+    // Nilai yang sama sebelumnya ditulis ulang sebagai
+    // copy(alpha = ...) belasan kali dengan makna yang sama.
+    const val AlphaScrimLight = 0.18f   // scrim panel di atas layar asal
+    const val AlphaScrim = 0.45f        // lingkaran kontrol di atas preview
+    const val AlphaMuted = 0.55f        // isian/indikator sekunder
+    const val AlphaScrimStrong = 0.72f  // bar di atas foto/viewer
+    const val AlphaOverlayStrong = 0.94f // panel info viewer
+
+    // ---- Ketebalan garis ----
+    val BorderHairline = 1.dp
+    val BorderEmphasis = 2.dp
 
     // ---- Sistem spasi 4/8pt (v1.3.4, pola kamera profesional) ----
     val SpaceXs = 4.dp
     val SpaceSm = 8.dp
+    /** v1.5.15 anak tangga 12dp: sebelumnya nilai 10/13/14dp acak. */
+    val Space12 = 12.dp
     val SpaceMd = 16.dp
     val SpaceLg = 24.dp
     val SpaceXl = 32.dp
@@ -96,6 +122,21 @@ object Glass {
     val EdgePadding = 20.dp
     /** Tinggi baris daftar satu lapis (target sentuh aman). */
     val RowHeight = 56.dp
+    /** Target sentuh minimum Material: tidak ada aksi di bawah ini
+     *  kecuali pil zoom ringkas atas instruksi user v1.5.14. */
+    val TouchTarget = 48.dp
+    /** Tinggi tombol primer/sekunder mandiri (izin, galeri kosong). */
+    val ButtonHeight = 52.dp
+    /** Tinggi aksi primer editor (Simpan/Buka/Bagikan/Selesai). */
+    val PrimaryActionHeight = 54.dp
+    /** Ukuran ikon: glyph standar / sedang / besar (ubin, flip). */
+    val IconSize = 20.dp
+    val IconMedium = 24.dp
+    val IconLarge = 28.dp
+    /** Diameter indikator loading di semua layar. */
+    val ProgressSize = 28.dp
+    /** Ketebalan rel progres linear (sengaja ramping). */
+    val ProgressThickness = 3.dp
 
     // ---- Zona bawah v1.5.1: satu sumber kebenaran toolbar nav ----
     // Toolbar melayang di MainActivity: tinggi isi 56dp (TextAction
@@ -130,14 +171,16 @@ object Glass {
 /** Pemisah hairline antar baris/seksi di permukaan yang sama. */
 @Composable
 fun HairlineDivider(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(1.dp).background(Glass.Hairline))
+    Box(modifier.fillMaxWidth().height(Glass.BorderHairline).background(Glass.Hairline))
 }
 
 /** Label seksi: kapital kecil berjarak, tanpa teks penjelas. */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text, color = Glass.TextMuted, fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp,
+    Text(text, color = Glass.TextMuted, fontSize = LarasType.Caption,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = LarasType.TrackingSection,
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
         modifier = modifier)
 }
 
@@ -175,9 +218,12 @@ fun TextAction(
     onClick: () -> Unit,
 ) {
     Column(
-        modifier.heightIn(min = 48.dp)
+        modifier.heightIn(min = Glass.TouchTarget)
+            // v1.5.15 ripple terpotong radius medium, tidak lagi
+            // persegi meluber keluar dari aksi teks.
+            .clip(RoundedCornerShape(FrameRadius.Medium))
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = Glass.SpaceSm, vertical = Glass.SpaceSm),
         horizontalAlignment = Alignment.CenterHorizontally,
         // v1.5.6: isi di tengah vertikal target 48dp, bukan menempel
         // atas (di island expanded teks terlihat turun dari pusat).
@@ -185,19 +231,22 @@ fun TextAction(
     ) {
         Text(
             label,
-            style = centeredTextStyle(13.sp),
+            style = centeredTextStyle(LarasType.Body),
             color = when {
                 !enabled -> Glass.TextMuted
                 selected -> Glass.AccentSoft
                 else -> Glass.TextPrimary
             },
-            fontSize = 13.sp,
+            fontSize = LarasType.Body,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            letterSpacing = 0.5.sp,
+            letterSpacing = LarasType.TrackingTight,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         Box(
-            Modifier.padding(top = 4.dp).width(18.dp).height(2.dp)
-                .clip(RoundedCornerShape(50))
+            Modifier.padding(top = Glass.SpaceXs).width(18.dp)
+                .height(Glass.BorderEmphasis)
+                .clip(RoundedCornerShape(FrameRadius.PillPercent))
                 .background(if (selected) Glass.Accent else Color.Transparent)
         )
     }
@@ -212,7 +261,78 @@ fun TextAction(
  * atas preview kamera) — fallback translucent ini yang dipakai,
  * sesuai brief 4.2. Foto/viewfinder tetap prioritas visual.
  */
-object FrameRadius { val Small = 10.dp; val Medium = 14.dp; val Large = 20.dp; val Pill = 50.dp }
+/**
+ * Skala radius v1.5.15: 8 / 14 / 20 / 28 / pill. Sebelumnya ada
+ * 6, 8, 10, 14, 16, 20, 24, 28dp dan RoundedCornerShape(50) persen
+ * tercampur tanpa aturan. Panel Pengaturan 28dp =
+ * SettingsPanelGeometry.CORNER_RADIUS_DP (geometri float teruji).
+ * Shutter dan thumbnail lingkaran memakai CircleShape, bukan radius.
+ */
+object FrameRadius {
+    val Small = 8.dp
+    val Medium = 14.dp
+    val Large = 20.dp
+    val XLarge = 28.dp
+    val Pill = 50.dp
+    /** Radius persen untuk pill yang tingginya berubah (morph). */
+    const val PillPercent = 50
+}
+
+/**
+ * Skala tipografi v1.5.15 — satu-satunya sumber ukuran teks UI.
+ * Sebelumnya 110 literal .sp tersebar di 8 file (10-34sp, termasuk
+ * chevron teks 14/18/20sp yang kini ikon vektor). Hierarki:
+ * Display merek layar izin, Brand logo Tentang, Headline judul
+ * layar, Title judul baris/panel, BodyLarge isi menonjol, Body isi
+ * dan aksi, Label teks pendukung, Caption label seksi/status,
+ * Micro penanda di atas foto. Bobot: Bold hanya merek/aksi primer,
+ * SemiBold judul dan terpilih, Normal isi.
+ */
+object LarasType {
+    val Display = 34.sp
+    val Brand = 26.sp
+    val Headline = 22.sp
+    val TitleLarge = 17.sp
+    val Title = 15.sp
+    val BodyLarge = 14.sp
+    val Body = 13.sp
+    val Label = 12.sp
+    val Caption = 11.sp
+    val Micro = 10.sp
+    /** Teks aksi primer editor (Simpan). */
+    val Button = 16.sp
+    /** Glif tunggu di inti shutter. */
+    val GlyphLarge = 24.sp
+    // Jarak huruf: hanya untuk label kapital/aksi, bukan isi.
+    val TrackingTight = 0.5.sp
+    val TrackingNormal = 1.sp
+    val TrackingWide = 1.5.sp
+    val TrackingSection = 2.sp
+    val TrackingBrand = 3.sp
+    val TrackingDisplay = 4.sp
+    // Tinggi baris teks multi-baris (rasio ~1,46 dari ukuran).
+    val LineBody = 19.sp
+    val LineBodyLarge = 21.sp
+    val LineLabel = 18.sp
+}
+
+/** Warna Switch satu sumber (sebelumnya disalin 3x di Pengaturan). */
+@Composable
+fun larasSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Glass.OnAccent,
+    checkedTrackColor = Glass.Accent,
+    uncheckedThumbColor = Glass.TextSecondary,
+    uncheckedTrackColor = Glass.SurfaceRaised,
+    uncheckedBorderColor = Glass.Hairline,
+)
+
+/** Warna Slider satu sumber (sebelumnya disalin 4x di Editor). */
+@Composable
+fun larasSliderColors() = SliderDefaults.colors(
+    thumbColor = Glass.Accent,
+    activeTrackColor = Glass.Accent,
+    inactiveTrackColor = Glass.SurfaceRaised,
+)
 
 /** Permukaan kaca satu lapis: translucent + hairline + highlight atas. */
 @Composable
@@ -225,7 +345,7 @@ fun GlassSurface(
     Box(
         modifier.clip(RoundedCornerShape(radius))
             .background(Glass.panelBrush(alpha))
-            .border(1.dp, Glass.Hairline, RoundedCornerShape(radius)),
+            .border(Glass.BorderHairline, Glass.Hairline, RoundedCornerShape(radius)),
         content = content,
     )
 }
@@ -295,7 +415,7 @@ fun LiquidGlassPillTrack(
                 Color.White.copy(alpha = 0.10f),
                 Color.White.copy(alpha = 0.04f),
                 Color.Black.copy(alpha = 0.18f))))
-            .border(1.dp, Brush.verticalGradient(listOf(
+            .border(Glass.BorderHairline, Brush.verticalGradient(listOf(
                 Color.White.copy(alpha = 0.35f),
                 Glass.Hairline,
                 Color.White.copy(alpha = 0.08f))),
@@ -307,9 +427,11 @@ fun LiquidGlassPillTrack(
             maxWidth.value, labels.size, fraction) -
             PillTrackGeometry.TRACK_PADDING_DP
         // Indikator pil aktif: kaca brass berlapis + highlight atas.
+        // v1.5.15 visual tetap 40dp, target sentuh segmen 48dp
+        // (indikator digeser 4dp agar tepat di tengah target).
         Box(
             Modifier
-                .offset(x = indX.dp)
+                .offset(x = indX.dp, y = Glass.SpaceXs)
                 .width(segW.dp)
                 .height(40.dp)
                 .clip(RoundedCornerShape(FrameRadius.Pill))
@@ -317,28 +439,33 @@ fun LiquidGlassPillTrack(
                     Glass.AccentSoft.copy(alpha = 0.95f),
                     Glass.Accent.copy(alpha = 0.88f),
                     Glass.Accent.copy(alpha = 0.72f))))
-                .border(1.dp, Color.White.copy(alpha = 0.45f),
+                .border(Glass.BorderHairline, Color.White.copy(alpha = 0.45f),
                     RoundedCornerShape(FrameRadius.Pill)))
         androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
             labels.forEachIndexed { i, label ->
                 val active = PillTrackGeometry.labelActiveFraction(i, fraction)
                 Box(
-                    Modifier.weight(1f).height(40.dp)
+                    Modifier.weight(1f).height(Glass.TouchTarget)
                         .clip(RoundedCornerShape(FrameRadius.Pill))
+                        .semantics {
+                            role = Role.Tab
+                            selected = i == selectedIndex
+                        }
                         .clickable { onSelect(i) },
                     contentAlignment = Alignment.Center,
                 ) {
                     androidx.compose.foundation.layout.Row(
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(label,
-                            style = centeredTextStyle(12.sp),
+                            style = centeredTextStyle(LarasType.Label),
                             color = androidx.compose.ui.graphics.lerp(
                                 Glass.TextSecondary, Glass.OnAccent, active),
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp)
+                            letterSpacing = LarasType.TrackingNormal,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (i == badgeIndex) {
-                            Box(Modifier.padding(start = 5.dp).size(5.dp)
-                                .clip(RoundedCornerShape(50))
+                            Box(Modifier.padding(start = Glass.SpaceXs).size(5.dp)
+                                .clip(CircleShape)
                                 .background(Glass.Warning))
                         }
                     }

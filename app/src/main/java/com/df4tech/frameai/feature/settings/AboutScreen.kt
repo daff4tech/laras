@@ -23,7 +23,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.df4tech.frameai.R
+import com.df4tech.frameai.ui.FrameRadius
 import com.df4tech.frameai.ui.Glass
+import com.df4tech.frameai.ui.LarasType
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.SectionLabel
 import com.df4tech.frameai.ui.IconAction
@@ -53,11 +55,11 @@ fun AboutScreen(onBack: () -> Unit = {}, embedded: Boolean = false) {
             .verticalScroll(rememberScrollState())
     ) {
         if (!embedded) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
                 .padding(horizontal = Glass.SpaceSm),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconAction(LarasIcon.CHEVRON_LEFT, "Kembali ke pengaturan") { onBack() }
-                Text("Tentang", color = Glass.TextPrimary, fontSize = 17.sp,
+                Text("Tentang", color = Glass.TextPrimary, fontSize = LarasType.TitleLarge,
                     fontWeight = FontWeight.SemiBold)
             }
         }
@@ -70,7 +72,7 @@ fun AboutScreen(onBack: () -> Unit = {}, embedded: Boolean = false) {
                 .padding(horizontal = Glass.EdgePadding)
                 .aspectRatio(if (embedded) 3.2f else 2f)
                 .clip(RoundedCornerShape(Glass.RadiusLarge))
-                .border(1.dp, Glass.Hairline, RoundedCornerShape(Glass.RadiusLarge)),
+                .border(Glass.BorderHairline, Glass.Hairline, RoundedCornerShape(Glass.RadiusLarge)),
             contentScale = ContentScale.Crop,
         )
         Spacer(Modifier.height(Glass.SpaceLg))
@@ -81,22 +83,22 @@ fun AboutScreen(onBack: () -> Unit = {}, embedded: Boolean = false) {
                 painterResource(R.drawable.laras_logo),
                 contentDescription = "Logo LARAS",
                 modifier = Modifier.size(if (embedded) 72.dp else 96.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .border(1.dp, Glass.Hairline, RoundedCornerShape(24.dp)),
+                    .clip(RoundedCornerShape(FrameRadius.Large))
+                    .border(Glass.BorderHairline, Glass.Hairline, RoundedCornerShape(FrameRadius.Large)),
                 contentScale = ContentScale.Crop,
             )
             Spacer(Modifier.height(Glass.SpaceMd))
-            Text("LARAS", color = Glass.TextPrimary, fontSize = 26.sp,
-                fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+            Text("LARAS", color = Glass.TextPrimary, fontSize = LarasType.Brand,
+                fontWeight = FontWeight.Bold, letterSpacing = LarasType.TrackingDisplay)
             Spacer(Modifier.height(Glass.SpaceXs))
-            Text("Versi $version • DF4TECH", color = Glass.AccentSoft, fontSize = 13.sp)
+            Text("Versi $version • DF4TECH", color = Glass.AccentSoft, fontSize = LarasType.Body)
             Spacer(Modifier.height(Glass.SpaceMd))
             Text(
                 "LARAS (sebelumnya FRAME AI) — dari selaras. " +
                     "Crop, warna, dan AI lokal: upscale, hapus objek, " +
                     "denoise, deblur, colorize. Tanpa cloud.",
-                color = Glass.TextSecondary, fontSize = 14.sp,
-                textAlign = TextAlign.Center, lineHeight = 21.sp)
+                color = Glass.TextSecondary, fontSize = LarasType.BodyLarge,
+                textAlign = TextAlign.Center, lineHeight = LarasType.LineBodyLarge)
         }
         Spacer(Modifier.height(Glass.SpaceLg))
         Column(Modifier.padding(horizontal = Glass.EdgePadding)) {
@@ -105,13 +107,13 @@ fun AboutScreen(onBack: () -> Unit = {}, embedded: Boolean = false) {
             SectionLabel("PRIVASI")
             Spacer(Modifier.height(Glass.SpaceSm))
             Text("Foto tidak pernah diunggah. Asli tidak ditimpa.",
-                color = Glass.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
+                color = Glass.TextSecondary, fontSize = LarasType.Body, lineHeight = LarasType.LineBody)
             Spacer(Modifier.height(Glass.SpaceLg))
             SectionLabel("DEVELOPER")
             Spacer(Modifier.height(Glass.SpaceSm))
             Text("DF4TECH — Daffa. Hasil nyata, terverifikasi, " +
                 "tanpa klaim palsu.",
-                color = Glass.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
+                color = Glass.TextSecondary, fontSize = LarasType.Body, lineHeight = LarasType.LineBody)
             Spacer(Modifier.height(Glass.SpaceSm))
             Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
                 TextAction("GitHub daff4tech") {
@@ -132,14 +134,14 @@ fun AboutScreen(onBack: () -> Unit = {}, embedded: Boolean = false) {
             Spacer(Modifier.height(Glass.SpaceSm))
             Text("Berjalan sempurna di Infinix NOTE 50X 5G " +
                 "(Dimensity 7300, RAM 8 GB, Android 16). Belum diuji di perangkat lain.",
-                color = Glass.TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
+                color = Glass.TextSecondary, fontSize = LarasType.Body, lineHeight = LarasType.LineBody)
             Spacer(Modifier.height(Glass.SpaceSm))
             Text("Lisensi MIT © DF4TECH. Model AI: Real-ESRGAN (BSD-3-Clause), " +
                 "LaMa, DDColor, SCUNet (Apache-2.0), NAFNet (MIT).",
-                color = Glass.TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
+                color = Glass.TextMuted, fontSize = LarasType.Label, lineHeight = LarasType.LineLabel)
             Spacer(Modifier.height(Glass.SpaceLg))
             // v1.5.7: ruang bawah agar label terakhir tidak terpotong tepi panel.
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(Glass.SpaceXl))
             Spacer(Modifier.navigationBarsPadding())
         }
     }

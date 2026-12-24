@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
@@ -73,7 +74,9 @@ import com.df4tech.frameai.feature.gallery.GalleryScreen
 import com.df4tech.frameai.feature.settings.AboutScreen
 import com.df4tech.frameai.feature.settings.SettingsMenuPanel
 import com.df4tech.frameai.feature.settings.SettingsScreen
+import com.df4tech.frameai.ui.FrameRadius
 import com.df4tech.frameai.ui.Glass
+import com.df4tech.frameai.ui.LarasType
 import com.df4tech.frameai.ui.GlassToolbar
 import com.df4tech.frameai.ui.IconAction
 import com.df4tech.frameai.ui.BottomNavGeometry
@@ -109,15 +112,59 @@ class MainActivity : ComponentActivity() {
         CrashReporter.install(applicationContext)
         val crash = CrashReporter.lastCrash(applicationContext)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Glass.Accent, onPrimary = Glass.OnAccent,
-                secondary = Glass.AccentSoft, onSecondary = Glass.TextPrimary,
-                background = Glass.Ink, onBackground = Glass.TextPrimary,
-                surface = Glass.DialogContainer, onSurface = Glass.TextPrimary,
-                surfaceVariant = Glass.SurfaceRaised,
-                onSurfaceVariant = Glass.TextSecondary,
-                outline = Glass.Hairline, error = Glass.Danger,
-            )) {
+            // v1.5.15 design system masuk MaterialTheme: komponen
+            // Material (tombol, dialog, menu, snackbar) mewarisi
+            // skala tipografi/radius LARAS, bukan default Material
+            // (judul dialog 24sp, menu radius 4dp, tombol pill).
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Glass.Accent, onPrimary = Glass.OnAccent,
+                    secondary = Glass.AccentSoft, onSecondary = Glass.OnAccent,
+                    tertiary = Glass.AccentSoft, onTertiary = Glass.OnAccent,
+                    background = Glass.Ink, onBackground = Glass.TextPrimary,
+                    surface = Glass.DialogContainer, onSurface = Glass.TextPrimary,
+                    surfaceVariant = Glass.SurfaceRaised,
+                    onSurfaceVariant = Glass.TextSecondary,
+                    surfaceContainer = Glass.DialogContainer,
+                    surfaceContainerHigh = Glass.SurfaceRaised,
+                    outline = Glass.Hairline, outlineVariant = Glass.Hairline,
+                    error = Glass.Danger, onError = Glass.OnAccent,
+                    scrim = Glass.Ink,
+                ),
+                typography = Typography(
+                    displayLarge = TextStyle(fontSize = LarasType.Display,
+                        fontWeight = FontWeight.Bold),
+                    headlineMedium = TextStyle(fontSize = LarasType.Brand,
+                        fontWeight = FontWeight.Bold),
+                    headlineSmall = TextStyle(fontSize = LarasType.Headline,
+                        fontWeight = FontWeight.SemiBold),
+                    titleLarge = TextStyle(fontSize = LarasType.TitleLarge,
+                        fontWeight = FontWeight.SemiBold),
+                    titleMedium = TextStyle(fontSize = LarasType.Title,
+                        fontWeight = FontWeight.SemiBold),
+                    titleSmall = TextStyle(fontSize = LarasType.BodyLarge,
+                        fontWeight = FontWeight.SemiBold),
+                    bodyLarge = TextStyle(fontSize = LarasType.BodyLarge,
+                        lineHeight = LarasType.LineBodyLarge),
+                    bodyMedium = TextStyle(fontSize = LarasType.Body,
+                        lineHeight = LarasType.LineBody),
+                    bodySmall = TextStyle(fontSize = LarasType.Label,
+                        lineHeight = LarasType.LineLabel),
+                    labelLarge = TextStyle(fontSize = LarasType.Body,
+                        fontWeight = FontWeight.SemiBold),
+                    labelMedium = TextStyle(fontSize = LarasType.Label,
+                        fontWeight = FontWeight.SemiBold),
+                    labelSmall = TextStyle(fontSize = LarasType.Caption,
+                        fontWeight = FontWeight.SemiBold),
+                ),
+                shapes = Shapes(
+                    extraSmall = RoundedCornerShape(FrameRadius.Small),
+                    small = RoundedCornerShape(FrameRadius.Medium),
+                    medium = RoundedCornerShape(FrameRadius.Medium),
+                    large = RoundedCornerShape(FrameRadius.Large),
+                    extraLarge = RoundedCornerShape(FrameRadius.Large),
+                ),
+            ) {
                 var showCrash by remember { mutableStateOf(crash != null) }
                 val vm: CameraViewModel = viewModel()
                 val editor by vm.editor.collectAsStateWithLifecycle()
@@ -276,7 +323,7 @@ class MainActivity : ComponentActivity() {
                                 .padding(bottom = Glass.NavBottomMargin)
                                 .width(BottomNavGeometry.BAR_WIDTH_DP.dp)
                         ) {
-                            Box(Modifier.weight(1f).height(48.dp)) {
+                            Box(Modifier.weight(1f).height(Glass.TouchTarget)) {
                                 // v1.5.6: SATU fraksi perjalanan
                                 // menggerakkan pill DAN interpolasi
                                 // warna teks. Sebelumnya warna/bobot
@@ -305,8 +352,8 @@ class MainActivity : ComponentActivity() {
                                         .align(Alignment.CenterStart)
                                         .width(BottomNavGeometry
                                             .indicatorWidthDp().dp)
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(50))
+                                        .height(40.dp) // visual pill di dalam target 48dp
+                                        .clip(RoundedCornerShape(FrameRadius.PillPercent))
                                         .background(Glass.Accent))
                                 Row(Modifier.fillMaxSize()) {
                                     listOf(
@@ -316,6 +363,8 @@ class MainActivity : ComponentActivity() {
                                         val active = destination == dest
                                         Box(
                                             Modifier.weight(1f).fillMaxHeight()
+                                                .clip(RoundedCornerShape(
+                                                    FrameRadius.PillPercent))
                                                 .semantics {
                                                     contentDescription = label
                                                     role = Role.Tab
@@ -337,10 +386,12 @@ class MainActivity : ComponentActivity() {
                                                         .labelActiveFraction(
                                                             dest.ordinal,
                                                             navFraction)),
-                                                style = centeredTextStyle(13.sp),
+                                                style = centeredTextStyle(LarasType.Body),
                                                 fontWeight = FontWeight.SemiBold,
-                                                letterSpacing = 0.5.sp,
-                                                maxLines = 1)
+                                                letterSpacing = LarasType.TrackingTight,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui
+                                                    .text.style.TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -357,7 +408,7 @@ class MainActivity : ComponentActivity() {
                         Box(
                             Modifier.align(Alignment.TopCenter)
                                 .statusBarsPadding()
-                                .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+                                .padding(top = Glass.SpaceSm, start = Glass.SpaceMd, end = Glass.SpaceMd)
                                 .graphicsLayer { alpha = islandAlpha }
                                 .onGloballyPositioned { coords ->
                                     val pos = coords.positionInRoot()
@@ -366,9 +417,9 @@ class MainActivity : ComponentActivity() {
                                         pos.x + coords.size.width,
                                         pos.y + coords.size.height)
                                 }
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(FrameRadius.PillPercent))
                                 .background(Glass.panelBrush(0.88f))
-                                .border(1.dp, Glass.Hairline, RoundedCornerShape(50))
+                                .border(Glass.BorderHairline, Glass.Hairline, RoundedCornerShape(FrameRadius.PillPercent))
                                 .animateContentSize(
                                     if (reduceMotion) tween(1)
                                     else spring(
@@ -391,7 +442,7 @@ class MainActivity : ComponentActivity() {
                             val rightZone = IslandGeometry.rightZoneDp(
                                 island.showDots, island.canCancel)
                             Row(
-                                Modifier.height(48.dp),
+                                Modifier.height(Glass.TouchTarget),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(
@@ -411,7 +462,8 @@ class MainActivity : ComponentActivity() {
                                             kind == IslandKind.SAVING ||
                                             kind == IslandKind.DOWNLOADING) {
                                             Box(Modifier.size(9.dp)
-                                                .clip(RoundedCornerShape(50))
+                                                .clip(androidx.compose.foundation
+                                                    .shape.CircleShape)
                                                 .background(Glass.Accent))
                                         } else {
                                             LarasGlyph(LarasIcon.MARK,
@@ -447,8 +499,13 @@ class MainActivity : ComponentActivity() {
                                         // konten yang menggeser pusat teks.
                                         if (islandExpanded && kind == IslandKind.IDLE &&
                                             destination == Destination.CAMERA) {
-                                            Box(
-                                                Modifier.height(48.dp)
+                                            // v1.5.15 font scaling besar:
+                                            // wordmark LARAS disembunyikan
+                                            // agar Grid/Flash/Putar tidak
+                                            // terpotong di layar kecil
+                                            // (mark reticle kiri tetap ada).
+                                            if (density.fontScale <= 1.15f) Box(
+                                                Modifier.height(Glass.TouchTarget)
                                                     .clickable {
                                                         islandExpanded = false
                                                     },
@@ -457,9 +514,9 @@ class MainActivity : ComponentActivity() {
                                             ) {
                                                 Text("LARAS",
                                                     color = Glass.TextMuted,
-                                                    style = centeredTextStyle(11.sp),
+                                                    style = centeredTextStyle(LarasType.Caption),
                                                     fontWeight = FontWeight.SemiBold,
-                                                    letterSpacing = 2.sp,
+                                                    letterSpacing = LarasType.TrackingSection,
                                                     // v1.5.14 baseline
                                                     // bersama: 11sp
                                                     // digeser turun agar
@@ -505,7 +562,9 @@ class MainActivity : ComponentActivity() {
                                             // vertikal/fontPadding yang
                                             // mendorong glif ke bawah).
                                             Box(
-                                                Modifier.height(48.dp)
+                                                Modifier.height(Glass.TouchTarget)
+                                                    .clip(RoundedCornerShape(
+                                                        FrameRadius.PillPercent))
                                                     .clickable(
                                                         enabled = kind == IslandKind.IDLE &&
                                                             destination == Destination.CAMERA &&
@@ -517,9 +576,9 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     island.label,
                                                     color = Glass.TextPrimary,
-                                                    style = centeredTextStyle(13.sp),
+                                                    style = centeredTextStyle(LarasType.Body),
                                                     fontWeight = FontWeight.SemiBold,
-                                                    letterSpacing = 0.5.sp,
+                                                    letterSpacing = LarasType.TrackingTight,
                                                     textAlign = TextAlign.Center,
                                                     maxLines = 1,
                                                     overflow = androidx.compose.ui.text
@@ -535,9 +594,9 @@ class MainActivity : ComponentActivity() {
                                             }
                                             IslandLogic.percentText(island.progress)
                                                 ?.let { pct ->
-                                                    Spacer(Modifier.width(8.dp))
+                                                    Spacer(Modifier.width(Glass.SpaceSm))
                                                     Text(pct, color = Glass.AccentSoft,
-                                                        style = centeredTextStyle(13.sp),
+                                                        style = centeredTextStyle(LarasType.Body),
                                                         fontWeight = FontWeight.Bold,
                                                         modifier = Modifier.offset(
                                                             y = IslandGeometry
@@ -570,7 +629,9 @@ class MainActivity : ComponentActivity() {
                                     // adalah padanan visual ⋮, divider
                                     // hanya menambah bobot kanan.
                                     Box(
-                                        Modifier.size(48.dp)
+                                        Modifier.size(Glass.TouchTarget)
+                                            .clip(androidx.compose.foundation
+                                                .shape.CircleShape)
                                             .semantics {
                                                 contentDescription = "Pengaturan"
                                                 role = Role.Button
@@ -619,7 +680,7 @@ class MainActivity : ComponentActivity() {
                         // Scrim sangat ringan; ketuk luar = balik
                         // berjenjang. Layar belakang tetap terlihat.
                         Box(Modifier.fillMaxSize()
-                            .background(Glass.Ink.copy(alpha = 0.18f))
+                            .background(Glass.Ink.copy(alpha = Glass.AlphaScrimLight))
                             .clickable { panelBack() })
                         Box(
                             Modifier.align(Alignment.TopCenter)
@@ -630,7 +691,7 @@ class MainActivity : ComponentActivity() {
                                 .clip(RoundedCornerShape(
                                     SettingsPanelGeometry.CORNER_RADIUS_DP.dp))
                                 .background(Glass.panelBrush(0.94f))
-                                .border(1.dp, Glass.Hairline,
+                                .border(Glass.BorderHairline, Glass.Hairline,
                                     RoundedCornerShape(
                                         SettingsPanelGeometry.CORNER_RADIUS_DP.dp))
                                 // v1.5.14 ketuk area kosong panel
@@ -648,7 +709,7 @@ class MainActivity : ComponentActivity() {
                                 .graphicsLayer { alpha = contentAlpha }) {
                                 Row(
                                     Modifier.fillMaxWidth()
-                                        .heightIn(min = 52.dp)
+                                        .heightIn(min = Glass.TouchTarget)
                                         .padding(horizontal = Glass.SpaceSm),
                                     verticalAlignment =
                                         Alignment.CenterVertically,
@@ -660,7 +721,7 @@ class MainActivity : ComponentActivity() {
                                             panelBack()
                                         }
                                     } else {
-                                        Spacer(Modifier.width(48.dp))
+                                        Spacer(Modifier.width(Glass.TouchTarget))
                                     }
                                     Text(
                                         if (panelState.stage ==
@@ -669,9 +730,12 @@ class MainActivity : ComponentActivity() {
                                                 ?: "Pengaturan"
                                         else "Pengaturan",
                                         color = Glass.TextPrimary,
-                                        style = centeredTextStyle(15.sp),
+                                        style = centeredTextStyle(LarasType.Title),
                                         fontWeight = FontWeight.SemiBold,
                                         textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text
+                                            .style.TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                             .offset(y = IslandGeometry
                                                 .TEXT_OPTICAL_OFFSET_DP.dp),
@@ -773,12 +837,12 @@ class MainActivity : ComponentActivity() {
                                       val frac = panelScroll.value.toFloat() /
                                           panelScroll.maxValue.toFloat()
                                       Box(Modifier.align(Alignment.TopEnd)
-                                          .padding(end = 6.dp, top = 8.dp)
+                                          .padding(end = Glass.SpaceSm, top = Glass.SpaceSm)
                                           .offset(y = (frac * 120f).dp)
                                           .width(3.dp).height(36.dp)
-                                          .clip(RoundedCornerShape(50))
+                                          .clip(RoundedCornerShape(FrameRadius.PillPercent))
                                           .background(Glass.Accent
-                                              .copy(alpha = 0.55f)))
+                                              .copy(alpha = Glass.AlphaMuted)))
                                   }
                                 }
                                 }
@@ -791,15 +855,25 @@ class MainActivity : ComponentActivity() {
                     AlertDialog(
                         onDismissRequest = { showCrash = false; CrashReporter.clear(applicationContext) },
                         containerColor = Glass.DialogContainer,
-                        title = { Text("Crash", color = Glass.TextPrimary) },
+                        shape = RoundedCornerShape(FrameRadius.Large),
+                        title = { Text("Crash", color = Glass.TextPrimary,
+                            fontSize = LarasType.Title,
+                            fontWeight = FontWeight.SemiBold) },
                         text = { Text(crash.take(1200), color = Glass.TextSecondary,
+                            fontSize = LarasType.Body,
+                            lineHeight = LarasType.LineBody,
                             modifier = Modifier.heightIn(max = 300.dp)
                                 .verticalScroll(rememberScrollState())) },
                         confirmButton = {
-                            TextButton(onClick = { clipboard.setText(AnnotatedString(crash)) }) { Text("Salin", color = Glass.AccentSoft) }
+                            TextButton(onClick = { clipboard.setText(AnnotatedString(crash)) },
+                                modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
+                                Text("Salin", color = Glass.AccentSoft,
+                                    fontWeight = FontWeight.SemiBold) }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showCrash = false; CrashReporter.clear(applicationContext) }) { Text("Tutup", color = Glass.TextPrimary) }
+                            TextButton(onClick = { showCrash = false; CrashReporter.clear(applicationContext) },
+                                modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
+                                Text("Tutup", color = Glass.TextPrimary) }
                         })
                 }
             }

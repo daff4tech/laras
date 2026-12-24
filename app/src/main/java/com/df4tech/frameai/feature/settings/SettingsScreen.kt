@@ -20,7 +20,9 @@ import com.df4tech.frameai.data.CrashReporter
 import com.df4tech.frameai.data.ModelStatus
 import com.df4tech.frameai.core.perf.PerfMode
 import com.df4tech.frameai.core.perf.PerfTier
+import com.df4tech.frameai.ui.FrameRadius
 import com.df4tech.frameai.ui.Glass
+import com.df4tech.frameai.ui.LarasType
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.SectionLabel
 import com.df4tech.frameai.ui.IconAction
@@ -28,11 +30,14 @@ import com.df4tech.frameai.ui.LarasGlyph
 import com.df4tech.frameai.ui.LarasIcon
 import com.df4tech.frameai.ui.SettingsCategory
 import com.df4tech.frameai.ui.TextAction
+import com.df4tech.frameai.ui.larasSwitchColors
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 
 /**
  * Pengaturan v1.5.0 sebagai destinasi navigasi (bukan hanya dialog):
@@ -91,12 +96,12 @@ fun SettingsScreen(
             .verticalScroll(rememberScrollState())
     ) {
         if (category == null) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Pengaturan", color = Glass.TextPrimary, fontSize = 22.sp,
+                    Text("Pengaturan", color = Glass.TextPrimary, fontSize = LarasType.Headline,
                         fontWeight = FontWeight.SemiBold)
-                    Text("LARAS $version", color = Glass.TextMuted, fontSize = 12.sp)
+                    Text("LARAS $version", color = Glass.TextMuted, fontSize = LarasType.Label)
                 }
                 IconAction(LarasIcon.CLOSE, "Tutup pengaturan") { onClose() }
             }
@@ -107,7 +112,7 @@ fun SettingsScreen(
         SectionLabel("PRIVASI")
         Spacer(Modifier.height(Glass.SpaceSm))
         Text("100% di perangkat. Jaringan hanya untuk unduh model.",
-            color = Glass.TextSecondary, fontSize = 13.sp)
+            color = Glass.TextSecondary, fontSize = LarasType.Body)
         Spacer(Modifier.height(Glass.SpaceLg))
         }
 
@@ -125,7 +130,7 @@ fun SettingsScreen(
                 else armed = "all"
             }
         } else if (models.isNotEmpty()) {
-            Text("Semua terpasang", color = Glass.Ready, fontSize = 12.sp)
+            Text("Semua terpasang", color = Glass.Ready, fontSize = LarasType.Label)
             Spacer(Modifier.height(Glass.SpaceSm))
         }
         models.forEach { status ->
@@ -138,36 +143,39 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("${m.feature} • ${m.label}", color = Glass.TextPrimary,
-                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            fontSize = LarasType.Title,
+                            fontWeight = FontWeight.SemiBold, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
                         Text(when {
                             downloading -> "Mengunduh ${(progress * 100).toInt()}%"
                             status.installed -> "Terpasang • ${m.sizeLabel()} • ${m.license}"
                             else -> "${m.sizeLabel()} • ${m.license}"
                         }, color = if (status.installed) Glass.Ready else Glass.TextMuted,
-                            fontSize = 11.sp)
+                            fontSize = LarasType.Caption, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
                     }
                     when {
                         downloading -> TextButton(onClick = onCancelDownload,
-                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
                             Text("Batal", color = Glass.Danger) }
                         status.installed -> TextButton(onClick = { onDeleteModel(m.id) },
-                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
                             Text("Hapus", color = Glass.Danger) }
                         armed == m.id -> TextButton(onClick = {
                             armed = null; onDownloadModel(m)
-                        }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        }, modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
                             Text("Unduh ${m.sizeLabel()}?", color = Glass.Warning,
                                 fontWeight = FontWeight.SemiBold) }
                         else -> TextButton(onClick = { armed = m.id },
-                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
                             Text("Unduh", color = Glass.AccentSoft,
                                 fontWeight = FontWeight.SemiBold) }
                     }
                 }
                 if (downloading) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(Glass.SpaceSm))
                     LinearProgressIndicator(progress = { progress },
-                        modifier = Modifier.fillMaxWidth().height(3.dp),
+                        modifier = Modifier.fillMaxWidth().height(Glass.ProgressThickness),
                         color = Glass.Accent, trackColor = Glass.SurfaceRaised)
                 }
             }
@@ -184,17 +192,14 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Adaptif cahaya rendah", color = Glass.TextPrimary,
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    fontSize = LarasType.Title, fontWeight = FontWeight.SemiBold)
                 Text("Otomatis menumpuk frame saat minim cahaya",
-                    color = Glass.TextMuted, fontSize = 12.sp)
+                    color = Glass.TextMuted, fontSize = LarasType.Label,
+                    lineHeight = LarasType.LineLabel)
             }
             Switch(checked = adaptiveLowLight,
                 onCheckedChange = onAdaptiveLowLight,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Glass.OnAccent,
-                    checkedTrackColor = Glass.Accent,
-                    uncheckedThumbColor = Glass.TextSecondary,
-                    uncheckedTrackColor = Glass.SurfaceRaised))
+                colors = larasSwitchColors())
         }
         // v1.5.8 horizon assist + water level dan stabilisasi
         // goyangan pratinjau; keduanya default aktif, diingat.
@@ -203,40 +208,32 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Horizon assist", color = Glass.TextPrimary,
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    fontSize = LarasType.Title, fontWeight = FontWeight.SemiBold)
                 Text("Garis horizon dan water level di viewfinder",
-                    color = Glass.TextMuted, fontSize = 12.sp)
+                    color = Glass.TextMuted, fontSize = LarasType.Label)
             }
             Switch(checked = horizonAssist,
                 onCheckedChange = onHorizonAssist,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Glass.OnAccent,
-                    checkedTrackColor = Glass.Accent,
-                    uncheckedThumbColor = Glass.TextSecondary,
-                    uncheckedTrackColor = Glass.SurfaceRaised))
+                colors = larasSwitchColors())
         }
         Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Stabilkan viewfinder", color = Glass.TextPrimary,
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    fontSize = LarasType.Title, fontWeight = FontWeight.SemiBold)
                 Text("Meredam goyangan pratinjau, hasil foto tetap asli",
-                    color = Glass.TextMuted, fontSize = 12.sp)
+                    color = Glass.TextMuted, fontSize = LarasType.Label)
             }
             Switch(checked = previewStabilize,
                 onCheckedChange = onPreviewStabilize,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Glass.OnAccent,
-                    checkedTrackColor = Glass.Accent,
-                    uncheckedThumbColor = Glass.TextSecondary,
-                    uncheckedTrackColor = Glass.SurfaceRaised))
+                colors = larasSwitchColors())
         }
 
         // v1.5.10 profil performa adaptif.
         Column(Modifier.fillMaxWidth().padding(vertical = Glass.SpaceSm)) {
             Text("Profil performa", color = Glass.TextPrimary,
-                fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                fontSize = LarasType.Title, fontWeight = FontWeight.SemiBold)
             Text("Terdeteksi: " + when (detectedTier) {
                     PerfTier.RINGAN -> "Ringan"
                     PerfTier.STANDAR -> "Standar"
@@ -245,22 +242,30 @@ fun SettingsScreen(
                     PerfTier.RINGAN -> "Ringan"
                     PerfTier.STANDAR -> "Standar"
                     PerfTier.TINGGI -> "Tinggi" },
-                color = Glass.TextMuted, fontSize = 12.sp)
+                color = Glass.TextMuted, fontSize = LarasType.Label)
             Spacer(Modifier.height(Glass.SpaceSm))
             Row(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
                 listOf(PerfMode.OTOMATIS to "Otomatis",
                     PerfMode.RINGAN to "Ringan",
                     PerfMode.STANDAR to "Standar").forEach { (mode, label) ->
                     val active = perfMode == mode
-                    Box(Modifier.weight(1f).heightIn(min = 44.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    Box(Modifier.weight(1f)
+                        .heightIn(min = Glass.TouchTarget)
+                        .clip(androidx.compose.foundation.shape
+                            .RoundedCornerShape(FrameRadius.PillPercent))
                         .background(if (active) Glass.Accent
                             else Glass.SurfaceRaised)
+                        .semantics {
+                            contentDescription = "Profil $label"
+                            role = Role.Button
+                            selected = active
+                        }
                         .clickable { onPerfMode(mode) },
                         contentAlignment = Alignment.Center) {
-                        Text(label, fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                        Text(label, fontSize = LarasType.Body,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = if (active) Glass.OnAccent
                                 else Glass.TextSecondary)
                     }
@@ -268,7 +273,7 @@ fun SettingsScreen(
             }
             Text("Ringan: pratinjau, editor, galeri, dan AI lebih hemat " +
                 "untuk RAM kecil. Fitur tidak dikunci.",
-                color = Glass.TextMuted, fontSize = 12.sp)
+                color = Glass.TextMuted, fontSize = LarasType.Label)
         }
         Spacer(Modifier.height(Glass.SpaceLg))
         }
@@ -282,7 +287,7 @@ fun SettingsScreen(
         SectionLabel("TENTANG")
         Spacer(Modifier.height(Glass.SpaceSm))
         Text("MIT © DF4TECH • Infinix NOTE 50X 5G",
-            color = Glass.TextMuted, fontSize = 12.sp)
+            color = Glass.TextMuted, fontSize = LarasType.Label)
         val crashText = crash
         if (crashText != null) {
             Spacer(Modifier.height(Glass.SpaceSm))
@@ -299,9 +304,9 @@ fun SettingsScreen(
             .padding(vertical = Glass.SpaceSm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Text("Tentang", color = Glass.TextPrimary, fontSize = 15.sp,
+            Text("Tentang", color = Glass.TextPrimary, fontSize = LarasType.Title,
                 fontWeight = FontWeight.SemiBold)
-            Text("›", color = Glass.TextMuted, fontSize = 20.sp)
+            LarasGlyph(LarasIcon.CHEVRON_RIGHT, Glass.TextMuted)
         }
         HairlineDivider()
         }
@@ -336,7 +341,7 @@ fun SettingsMenuPanel(onCategory: (SettingsCategory) -> Unit) {
                 SettingsCategory.TENTANG -> LarasIcon.ABOUT
             }
             Box(Modifier.weight(1f).heightIn(min = 64.dp)
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(FrameRadius.Medium))
                 .background(Glass.SurfaceRaised.copy(alpha = 0.55f))
                 .semantics {
                     contentDescription = cat.labelId
@@ -345,7 +350,7 @@ fun SettingsMenuPanel(onCategory: (SettingsCategory) -> Unit) {
                 .clickable { onCategory(cat) },
                 contentAlignment = Alignment.Center) {
                 LarasGlyph(icon, Glass.AccentSoft,
-                    Modifier.size(28.dp))
+                    Modifier.size(Glass.IconLarge))
             }
         }
     }

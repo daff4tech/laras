@@ -62,10 +62,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.semantics.semantics
 import com.df4tech.frameai.core.perf.PerformanceProfile
 import androidx.compose.ui.graphics.graphicsLayer
+import com.df4tech.frameai.ui.FrameRadius
 import com.df4tech.frameai.ui.Glass
+import com.df4tech.frameai.ui.LarasType
 import com.df4tech.frameai.ui.TextAction
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -439,30 +443,35 @@ fun CameraScreen(
     if (!hasPermission) {
         Column(Modifier.fillMaxSize().background(Glass.Ink)
             .navigationBarsPadding()
-            .padding(start = 32.dp, end = 32.dp, top = 32.dp,
-                bottom = 32.dp + Glass.NavContentClearance),
+            .padding(start = Glass.SpaceXl, end = Glass.SpaceXl, top = Glass.SpaceXl,
+                bottom = Glass.SpaceXl + Glass.NavContentClearance),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("LARAS", color = Glass.TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
+            Text("LARAS", color = Glass.TextPrimary, fontSize = LarasType.Display, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(Glass.Space12))
             Text("Crop & perbagus otomatis.",
-                color = Glass.TextSecondary, fontSize = 15.sp)
-            Spacer(Modifier.height(24.dp))
+                color = Glass.TextSecondary, fontSize = LarasType.Title)
+            Spacer(Modifier.height(Glass.SpaceLg))
             Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                modifier = Modifier.heightIn(min = 52.dp),
+                modifier = Modifier.heightIn(min = Glass.ButtonHeight),
+                shape = RoundedCornerShape(FrameRadius.Medium),
                 colors = ButtonDefaults.buttonColors(containerColor = Glass.Accent, contentColor = Glass.OnAccent)) {
                 Text("Izinkan kamera", fontWeight = FontWeight.Bold)
             }
             if (permissionDenied) {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(Glass.SpaceMd))
                 Text("Izin kamera ditolak.",
-                    color = Glass.TextSecondary, fontSize = 13.sp)
-                Spacer(Modifier.height(12.dp))
+                    color = Glass.TextSecondary, fontSize = LarasType.Body)
+                Spacer(Modifier.height(Glass.Space12))
                 OutlinedButton(onClick = {
                     try {
                         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.fromParts("package", context.packageName, null)))
                     } catch (_: Throwable) {}
-                }) { Text("Pengaturan aplikasi", color = Glass.TextPrimary) }
+                }, modifier = Modifier.heightIn(min = Glass.TouchTarget),
+                    shape = RoundedCornerShape(FrameRadius.Medium),
+                    border = androidx.compose.foundation.BorderStroke(
+                        Glass.BorderHairline, Glass.Hairline)) {
+                    Text("Pengaturan aplikasi", color = Glass.TextPrimary) }
             }
         }
         return
@@ -623,8 +632,9 @@ fun CameraScreen(
                 top = Glass.SpaceMd, bottom = Glass.NavContentClearance),
             horizontalAlignment = Alignment.CenterHorizontally) {
             if (state.status.isNotBlank()) {
-                Text(state.status, color = Glass.TextSecondary, fontSize = 11.sp,
-                    letterSpacing = 1.5.sp)
+                Text(state.status, color = Glass.TextSecondary, fontSize = LarasType.Caption,
+                    letterSpacing = LarasType.TrackingWide, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 Spacer(Modifier.height(Glass.SpaceXs))
             }
             ZoomPillSlider(
@@ -638,14 +648,14 @@ fun CameraScreen(
                 onDragFraction = { f ->
                     targetZoom = ZoomLogic.fractionToZoom(f,
                         deviceMaxZoom ?: ZoomLogic.PRODUCT_MAX_ZOOM) })
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(Glass.SpaceMd))
             Row(Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 // Putar kamera (kiri).
-                Box(Modifier.size(56.dp).clip(CircleShape)
-                    .background(Glass.Ink.copy(alpha = 0.45f))
-                    .border(1.dp, Glass.Hairline, CircleShape)
+                Box(Modifier.size(Glass.RowHeight).clip(CircleShape)
+                    .background(Glass.Ink.copy(alpha = Glass.AlphaScrim))
+                    .border(Glass.BorderHairline, Glass.Hairline, CircleShape)
                     .semantics {
                         contentDescription = "Putar kamera"
                         role = Role.Button
@@ -655,14 +665,32 @@ fun CameraScreen(
                     // v1.5.14 ikon vektor simetris terhadap pusat
                     // lingkaran (glif teks lama tidak tepat tengah).
                     LarasGlyph(LarasIcon.FLIP_CAMERA,
-                        Glass.TextPrimary, Modifier.size(28.dp))
+                        Glass.TextPrimary, Modifier.size(Glass.IconLarge))
                 }
+                // v1.5.15 umpan balik tekan: menyusut saat ditekan,
+                // lebih dalam saat menjepret (ketuk lagi = batal
+                // Adaptif, label aksesibilitas mengikuti state).
+                val shutterInteraction = remember {
+                    androidx.compose.foundation.interaction
+                        .MutableInteractionSource() }
+                val shutterPressed by shutterInteraction
+                    .collectIsPressedAsState()
                 val shutterScale by animateFloatAsState(
-                    if (capturing) 0.88f else 1f, spring(dampingRatio = 0.9f, stiffness = 420f), label = "shutter")
+                    when {
+                        capturing -> 0.88f
+                        shutterPressed -> 0.94f
+                        else -> 1f
+                    }, spring(dampingRatio = 0.9f, stiffness = 420f), label = "shutter")
                 // Jepret: cincin putih + inti brass (pola shutter pro).
                 Box(Modifier.size(76.dp).scale(shutterScale).clip(CircleShape)
                     .border(3.dp, Glass.TextPrimary, CircleShape)
-                    .clickable {
+                    .semantics {
+                        contentDescription = if (capturing)
+                            "Batalkan jepretan" else "Jepret foto"
+                        role = Role.Button
+                    }
+                    .clickable(interactionSource = shutterInteraction,
+                        indication = null) {
                         if (Build.VERSION.SDK_INT < 29 &&
                             androidx.core.content.ContextCompat.checkSelfPermission(
                                 context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
@@ -672,7 +700,7 @@ fun CameraScreen(
                     }.padding(7.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.fillMaxSize().clip(CircleShape).background(Glass.Accent),
                         contentAlignment = Alignment.Center) {
-                        if (capturing) Text("…", color = Glass.OnAccent, fontSize = 24.sp)
+                        if (capturing) Text("…", color = Glass.OnAccent, fontSize = LarasType.GlyphLarge)
                     }
                 }
                 // Thumbnail hasil terakhir (kanan) -> galeri.
@@ -708,15 +736,15 @@ fun CameraScreen(
                     scaleX = 0.85f + 0.15f * appear
                     scaleY = 0.85f + 0.15f * appear
                 }
-                .border(2.dp, Glass.Accent, RoundedCornerShape(10.dp))) {
+                .border(Glass.BorderEmphasis, Glass.Accent, RoundedCornerShape(FrameRadius.Small))) {
                 // Label kunci di atas kotak.
                 Box(Modifier.align(Alignment.TopCenter)
                     .offset(y = (-34).dp)
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(FrameRadius.PillPercent))
                     .background(Glass.Accent)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    .padding(horizontal = Glass.SpaceSm, vertical = Glass.SpaceXs)) {
                     Text(AfAeLogic.label(afAeLock),
-                        color = Glass.OnAccent, fontSize = 11.sp,
+                        color = Glass.OnAccent, fontSize = LarasType.Caption,
                         fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
                 // Slide bar kecerahan di samping kotak; sisi
@@ -749,10 +777,17 @@ fun CameraScreen(
         state.error?.let { err ->
             AlertDialog(onDismissRequest = { vm.setError(null) },
                 containerColor = Glass.DialogContainer,
-                title = { Text("LARAS", color = Glass.TextPrimary) },
-                text = { Text(err, color = Glass.TextSecondary) },
-                confirmButton = { TextButton(onClick = { vm.setError(null) }) {
-                    Text("OK", color = Glass.AccentSoft, fontWeight = FontWeight.Bold) } })
+                shape = RoundedCornerShape(FrameRadius.Large),
+                title = { Text("LARAS", color = Glass.TextPrimary,
+                    fontSize = LarasType.Title,
+                    fontWeight = FontWeight.SemiBold) },
+                text = { Text(err, color = Glass.TextSecondary,
+                    fontSize = LarasType.Body,
+                    lineHeight = LarasType.LineBody) },
+                confirmButton = { TextButton(onClick = { vm.setError(null) },
+                    modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
+                    Text("OK", color = Glass.AccentSoft,
+                        fontWeight = FontWeight.SemiBold) } })
         }
     }
 }
@@ -806,12 +841,12 @@ if (lv != null) {
     // Angka derajat kecil di bawah garis horizon.
     Box(Modifier.align(Alignment.Center)
         .offset(y = (-8).dp)
-        .clip(RoundedCornerShape(50))
+        .clip(RoundedCornerShape(FrameRadius.PillPercent))
         .background(Glass.Ink.copy(alpha = 0.45f))
-        .padding(horizontal = 8.dp, vertical = 2.dp)) {
+        .padding(horizontal = Glass.SpaceSm, vertical = 2.dp)) {
         Text("%+.1f°".format(lv.rollDeg),
             color = if (lv.isLevel) Glass.Ready else Glass.AccentSoft,
-            fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            fontSize = LarasType.Caption, fontWeight = FontWeight.SemiBold)
     }
     // Water level vertikal simetris kiri-kanan: tabung kaca
     // tipis, isi brass, gelembung mengikuti pitch.
@@ -823,11 +858,11 @@ if (lv != null) {
         Box(Modifier.align(
                 if (side == 0) Alignment.CenterStart
                 else Alignment.CenterEnd)
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = Glass.Space12)
             .width(10.dp).height(180.dp)
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(FrameRadius.PillPercent))
             .background(Glass.Ink.copy(alpha = 0.38f))
-            .border(1.dp, Glass.Hairline, RoundedCornerShape(50))) {
+            .border(Glass.BorderHairline, Glass.Hairline, RoundedCornerShape(FrameRadius.PillPercent))) {
             // Isi cairan dari dasar tabung.
             Box(Modifier.align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -879,9 +914,9 @@ private fun ZoomPillSlider(
     // label maks hanya sesudah bind melaporkan kemampuan).
     val mappingMax = deviceMax ?: ZoomLogic.PRODUCT_MAX_ZOOM
     Box(Modifier.width(width).height(height)
-        .clip(RoundedCornerShape(50))
-        .background(Glass.Ink.copy(alpha = 0.55f))
-        .border(1.dp, Glass.Hairline, RoundedCornerShape(50)),
+        .clip(RoundedCornerShape(FrameRadius.PillPercent))
+        .background(Glass.Ink.copy(alpha = Glass.AlphaMuted))
+        .border(Glass.BorderHairline, Glass.Hairline, RoundedCornerShape(FrameRadius.PillPercent)),
         contentAlignment = Alignment.Center) {
         if (pillAlpha > 0.01f) {
             Row(Modifier.graphicsLayer { alpha = pillAlpha },
@@ -893,6 +928,15 @@ private fun ZoomPillSlider(
                         .clip(CircleShape)
                         .background(if (active) Glass.Accent
                             else Color.Transparent)
+                        // Pil ringkas 66x36dp atas instruksi user
+                        // v1.5.14 dipertahankan; label aksesibilitas
+                        // dan state terpilih kini eksplisit.
+                        .semantics {
+                            contentDescription =
+                                "Zoom ${ZoomLogic.label(mark)}"
+                            role = Role.Button
+                            selected = active
+                        }
                         .clickable {
                             if (active) onToggle() else onSelect(mark)
                         },
@@ -900,13 +944,13 @@ private fun ZoomPillSlider(
                         Text(ZoomLogic.label(mark),
                             color = if (active) Glass.OnAccent
                                 else Glass.TextPrimary,
-                            fontSize = 13.sp,
+                            fontSize = LarasType.Body,
                             fontWeight = FontWeight.SemiBold)
                     }
                 }
                 if (showsLabel) {
                     Text(ZoomLogic.label(zoom), color = Glass.AccentSoft,
-                        fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        fontSize = LarasType.Body, fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .width(ZoomPillGeometry
                                 .CURRENT_LABEL_WIDTH_DP.dp)
@@ -919,18 +963,18 @@ private fun ZoomPillSlider(
         if (sliderAlpha > 0.01f) {
             var trackWidth by remember { mutableStateOf(1f) }
             Column(Modifier.fillMaxWidth()
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = Glass.EdgePadding)
                 .graphicsLayer { alpha = sliderAlpha },
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(ZoomLogic.label(zoom), color = Glass.AccentSoft,
-                        fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        fontSize = LarasType.Body, fontWeight = FontWeight.Bold)
                     Text(ZoomLogic.maxLabel(deviceMax)
                             ?.let { "maks $it" } ?: "",
-                        color = Glass.TextSecondary, fontSize = 11.sp)
+                        color = Glass.TextSecondary, fontSize = LarasType.Caption)
                 }
-                Box(Modifier.fillMaxWidth().height(26.dp)
+                Box(Modifier.fillMaxWidth().height(32.dp) // area seret lebih lega
                     .onSizeChanged { trackWidth = it.width.toFloat() }
                     .pointerInput(mappingMax) {
                         detectDragGestures(
@@ -949,10 +993,10 @@ private fun ZoomPillSlider(
                     val fraction = ZoomLogic.zoomToFraction(
                         targetZoom, mappingMax)
                     Box(Modifier.fillMaxWidth().height(4.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(FrameRadius.PillPercent))
                         .background(Glass.TextPrimary.copy(alpha = 0.25f)))
                     Box(Modifier.fillMaxWidth(fraction).height(4.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(FrameRadius.PillPercent))
                         .background(Glass.Accent))
                     for (mark in ZoomLogic.marks(mappingMax)) {
                         val mf = ZoomLogic.zoomToFraction(mark, mappingMax)
@@ -967,7 +1011,7 @@ private fun ZoomPillSlider(
                         .offset(x = (fraction * 272f - 9f).dp)
                         .size(18.dp).clip(CircleShape)
                         .background(Glass.Accent)
-                        .border(2.dp, Glass.TextPrimary, CircleShape))
+                        .border(Glass.BorderEmphasis, Glass.TextPrimary, CircleShape))
                 }
             }
         }
@@ -989,9 +1033,13 @@ private fun LastPhotoThumb(uri: android.net.Uri?, onClick: () -> Unit) {
                 catch (_: Throwable) { null }
             }
     }
-    Box(Modifier.size(56.dp).clip(CircleShape)
-        .background(Glass.Ink.copy(alpha = 0.45f))
+    Box(Modifier.size(Glass.RowHeight).clip(CircleShape)
+        .background(Glass.Ink.copy(alpha = Glass.AlphaScrim))
         .border(1.5.dp, Glass.TextPrimary.copy(alpha = 0.85f), CircleShape)
+        .semantics {
+            contentDescription = "Buka galeri, hasil terakhir"
+            role = Role.Button
+        }
         .clickable { onClick() },
         contentAlignment = Alignment.Center) {
         val b = bmp
@@ -1001,7 +1049,7 @@ private fun LastPhotoThumb(uri: android.net.Uri?, onClick: () -> Unit) {
                 contentScale = ContentScale.Crop)
         } else {
             LarasGlyph(LarasIcon.GALLERY, Glass.TextSecondary,
-                Modifier.size(24.dp))
+                Modifier.size(Glass.IconMedium))
         }
     }
 }
@@ -1017,12 +1065,15 @@ private fun ExposureSlider(
     var trackHeight by remember { mutableStateOf(1f) }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         LarasGlyph(LarasIcon.SUN, Glass.AccentSoft,
-            Modifier.size(20.dp))
-        Spacer(Modifier.height(4.dp))
-        Box(Modifier.width(34.dp).height(180.dp)
-            .clip(RoundedCornerShape(50))
+            Modifier.size(Glass.IconSize))
+        Spacer(Modifier.height(Glass.SpaceXs))
+        // Lebar visual = konstanta geometri yang dicadangkan
+        // LockOverlayGeometry (sebelumnya 34dp vs cadangan 38dp).
+        Box(Modifier.width(LockOverlayGeometry.SLIDER_WIDTH_DP.dp)
+            .height(180.dp)
+            .clip(RoundedCornerShape(FrameRadius.PillPercent))
             .background(Glass.Ink.copy(alpha = 0.4f))
-            .border(1.dp, Glass.Hairline, RoundedCornerShape(50))
+            .border(Glass.BorderHairline, Glass.Hairline, RoundedCornerShape(FrameRadius.PillPercent))
             .onSizeChanged { trackHeight = it.height.toFloat() }
             .pointerInput(minIndex, maxIndex) {
                 detectVerticalDragGestures(
@@ -1048,9 +1099,9 @@ private fun ExposureSlider(
                 .fillMaxWidth().height(1.dp)
                 .background(Glass.TextPrimary.copy(alpha = 0.5f)))
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(Glass.SpaceXs))
         Text(ExposureLogic.label(index, step),
-            color = Glass.TextPrimary, fontSize = 11.sp,
+            color = Glass.TextPrimary, fontSize = LarasType.Caption,
             fontWeight = FontWeight.SemiBold)
     }
 }

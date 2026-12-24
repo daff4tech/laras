@@ -1,3 +1,35 @@
+# LARAS v1.5.16 (code30) — 2026-12-24
+
+Perbaikan regresi v1.5.15 dari laporan uji HP pengguna: preview
+foto di Editor hilang tertutup dashboard.
+
+- Akar masalah: panel Editor memakai `heightIn(min = ...)` tanpa
+  batas atas berisi anak `weight(1f)`, sehingga panel mengembang
+  setinggi layar dan preview terukur 0dp.
+- Tinggi panel kembali pasti (ciut 192dp, setengah 46%, penuh 74%);
+  pesan status menambah panel ciut +44dp secara eksplisit.
+- Fungsi murni `EditorPanelGeometry` membatasi panel maks 82%
+  layar dan menjamin preview minimal 120dp.
+- 4 unit test regresi geometri panel baru; total 203/203 lulus.
+- Refinement v1.5.15 yang benar dipertahankan; nol perubahan
+  core/data/ViewModel. Belum teruji HP fisik.
+
+# LARAS v1.5.15 (code29) — 2026-12-24
+
+Professional UI refinement, tanpa mengubah fitur, business logic,
+atau navigasi (audit lengkap: `docs/UI-AUDIT-v1.5.15.md`).
+
+- Design system terpusat di `ui/LiquidGlass.kt`: token `LarasType`,
+  spacing 4pt, radius, target sentuh 48dp; masuk MaterialTheme
+  (Typography + Shapes + colorScheme).
+- Hardcode layar: literal `.sp` 103 → 0, radius literal 26 → 0,
+  literal `.dp` 185 → 46 (geometri khusus terdokumentasi).
+- Target sentuh di bawah 48dp diperbaiki, label aksesibilitas dan
+  role/selected di kontrol utama, ripple terpotong bentuk komponen,
+  inset status bar asli di Editor, font scaling besar dijaga.
+- Warna tidak berubah: arang hangat + brass, tanpa ungu.
+- 199/199 unit test lulus.
+
 # LARAS v1.5.14 (code28) — 2026-12-24
 
 Lima perbaikan dari uji HP pengguna:

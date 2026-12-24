@@ -2,7 +2,7 @@
 
 > Sebelumnya FRAME AI — nama kini LARAS, dari "selaras": komposisi dan warna diseimbangkan AI. Repositori ini dipertahankan dari masa Frame; riwayat, release, dan CI tidak dibuat ulang.
 
-![Version](https://img.shields.io/badge/version-1.5.14-C9A15A)
+![Version](https://img.shields.io/badge/version-1.5.16-C9A15A)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-14120F)
 ![Architecture](https://img.shields.io/badge/arch-arm64--v8a-14120F)
@@ -120,9 +120,13 @@ build debug memakai debug keystore bawaan Android Studio/Gradle.
 - **Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB, Android 16).**
   Tester pertama di Helio G35 RAM 4 GB melaporkan mode kamera terasa
   lebih ringan dengan profil Ringan; perangkat lain belum diuji.
-- v1.5.14 lulus 192/192 unit test dan build terverifikasi; vonis
-  akhir fitur terbarunya (stabilisasi viewfinder, kunci AF/AE tekan
-  lama, pil zoom) di perangkat pengguna.
+- v1.5.16 lulus 203/203 unit test dan build terverifikasi. v1.5.15
+  adalah refinement UI menyeluruh (design system terpusat, target
+  sentuh 48dp, label aksesibilitas; audit di
+  `docs/UI-AUDIT-v1.5.15.md`) dan v1.5.16 memperbaiki regresinya:
+  panel dashboard Editor kembali bertinggi pasti sehingga preview
+  foto tidak lagi tertutup dashboard. v1.5.16 belum teruji di HP
+  fisik; vonis akhir di perangkat pengguna.
 - Spesifikasi minimum di atas adalah estimasi; perangkat selain
   Infinix NOTE 50X 5G belum diuji, jadi kecepatan inferensi dan
   pengalaman di perangkat lain bisa berbeda.

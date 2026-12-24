@@ -27,6 +27,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +52,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.df4tech.frameai.core.advanced.AiMath
 import com.df4tech.frameai.core.advanced.EnhancePreset
@@ -61,16 +69,73 @@ import com.df4tech.frameai.domain.AspectChoice
 import com.df4tech.frameai.domain.CandidateStyle
 import com.df4tech.frameai.feature.camera.CameraViewModel
 import com.df4tech.frameai.feature.camera.EditorUiState
+import com.df4tech.frameai.ui.FrameRadius
 import com.df4tech.frameai.ui.Glass
+import com.df4tech.frameai.ui.LarasType
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.SectionLabel
+import com.df4tech.frameai.ui.LarasGlyph
+import com.df4tech.frameai.ui.LarasIcon
 import com.df4tech.frameai.ui.LiquidGlassPillTrack
+import com.df4tech.frameai.ui.larasSliderColors
 import com.df4tech.frameai.ui.TextAction
 import com.df4tech.frameai.ui.rememberReduceMotion
 
 /** Dashboard tabs: satu layar pemrosesan, dikelompokkan per niat. */
 private enum class DashTab(val label: String) {
     CROP("Crop"), WARNA("Warna"), AI("AI"),
+}
+
+/**
+ * Geometri panel dashboard Editor (fungsi murni, dikunci unit test).
+ *
+ * REGRESI v1.5.15 (laporan HP user): panel memakai
+ * `heightIn(min = panelHeight)` tanpa batas atas. Di dalam panel ada
+ * anak `weight(1f)` (isi tab / spacer) yang mengembang mengisi
+ * seluruh ruang yang ditawarkan Column induk, sehingga dashboard
+ * menjadi setinggi layar dan preview foto (`weight(1f)` di Column
+ * yang sama) terukur 0 — preview hilang tertutup dashboard.
+ *
+ * Aturan tetap: tinggi panel SELALU pasti dan terbatas (modifier
+ * `height(...)`, bukan `heightIn(min = ...)`), dan perhitungan di
+ * sini menjamin preview menyisakan tinggi minimum di semua tingkat
+ * panel dan ukuran layar. Kebutuhan tumbuh saat ada pesan status
+ * dipenuhi dengan menambah target ciut secara eksplisit, bukan
+ * membiarkan panel mengembang bebas.
+ */
+internal object EditorPanelGeometry {
+    /** Tinggi preview minimum yang dijamin tersisa (dp). */
+    const val PREVIEW_MIN_DP = 120f
+
+    /** Cadangan bar atas + inset status bar (dp). */
+    const val TOP_BAR_RESERVE_DP = 72f
+
+    /** Panel ciut: handle 48 + pil tool 56 + zona simpan. */
+    const val COLLAPSED_DP = 192f
+
+    /** Tambahan panel ciut saat pesan status tampil (2 baris). */
+    const val STATUS_EXTRA_DP = 44f
+
+    fun panelHeightDp(level: Int, screenHeightDp: Float,
+                      hasStatusMessage: Boolean): Float {
+        val base = when (level) {
+            0 -> COLLAPSED_DP +
+                if (hasStatusMessage) STATUS_EXTRA_DP else 0f
+            2 -> screenHeightDp * 0.74f
+            else -> screenHeightDp * 0.46f
+        }
+        // Batas atas ganda: fraksi layar lama (0,82) DAN jaminan
+        // preview minimum. Yang lebih ketat yang menang.
+        val cap = minOf(
+            screenHeightDp * 0.82f,
+            screenHeightDp - PREVIEW_MIN_DP - TOP_BAR_RESERVE_DP,
+        ).coerceAtLeast(120f)
+        return minOf(base, cap)
+    }
+
+    /** Tinggi preview yang tersisa untuk panel setinggi [panelDp]. */
+    fun previewHeightDp(screenHeightDp: Float, panelDp: Float): Float =
+        screenHeightDp - TOP_BAR_RESERVE_DP - panelDp
 }
 
 /**
@@ -132,34 +197,59 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
         Column(Modifier.fillMaxSize()) {
             // Bar atas ramping satu lapis (pola Lightroom/VSCO):
             // kembali kiri, merek tengah, pengaturan kanan.
-            Row(Modifier.fillMaxWidth()
-                .padding(horizontal = Glass.SpaceSm, vertical = Glass.SpaceLg),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                TextAction("‹ Kembali") { vm.closeEditor() }
+            // v1.5.15 bar atas menghormati inset status bar (sebelumnya
+            // padding vertikal 24dp menebak inset) dan merek tepat di
+            // tengah layar; chevron vektor, bukan glif teks.
+            Box(Modifier.fillMaxWidth().statusBarsPadding()
+                .heightIn(min = Glass.TouchTarget)
+                .padding(horizontal = Glass.SpaceSm)) {
+                Row(Modifier.align(Alignment.CenterStart)
+                    .heightIn(min = Glass.TouchTarget)
+                    .clip(RoundedCornerShape(FrameRadius.Medium))
+                    .semantics {
+                        contentDescription = "Kembali"
+                        role = Role.Button
+                    }
+                    .clickable { vm.closeEditor() }
+                    .padding(horizontal = Glass.SpaceSm),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    LarasGlyph(LarasIcon.CHEVRON_LEFT, Glass.TextPrimary)
+                    Spacer(Modifier.width(Glass.SpaceXs))
+                    Text("Kembali", color = Glass.TextPrimary,
+                        fontSize = LarasType.Body)
+                }
                 Text("LARAS", color = Glass.TextPrimary,
-                    fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = 3.sp)
-                // v1.5.1: dialog pengaturan lama dihapus; model
-                // dikelola di tab AI dan layar Pengaturan navigasi.
-                Spacer(Modifier.width(64.dp))
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = LarasType.Body,
+                    letterSpacing = LarasType.TrackingBrand,
+                    modifier = Modifier.align(Alignment.Center))
             }
 
             if (e.loading) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = Glass.Accent)
-                        Spacer(Modifier.height(12.dp))
-                        Text("Menganalisis…", color = Glass.TextSecondary, fontSize = 13.sp)
+                        CircularProgressIndicator(color = Glass.Accent,
+                            modifier = Modifier.size(Glass.ProgressSize))
+                        Spacer(Modifier.height(Glass.Space12))
+                        Text("Menganalisis…", color = Glass.TextSecondary, fontSize = LarasType.Body)
                     }
                 }
                 return@Column
             }
             val source = e.sourceBitmap
             if (source == null) {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                Box(Modifier.weight(1f).fillMaxWidth()
+                    .padding(horizontal = Glass.SpaceXl),
                     contentAlignment = Alignment.Center) {
-                    Text(e.message ?: "Foto tidak bisa dibuka",
-                        color = Glass.TextPrimary, fontSize = 15.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        LarasGlyph(LarasIcon.MARK, Glass.Accent,
+                            Modifier.size(Glass.IconLarge))
+                        Spacer(Modifier.height(Glass.SpaceMd))
+                        Text(e.message ?: "Foto tidak bisa dibuka",
+                            color = Glass.TextPrimary,
+                            fontSize = LarasType.Title,
+                            textAlign = TextAlign.Center)
+                    }
                 }
                 return@Column
             }
@@ -193,7 +283,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                             }
                         } else CircularProgressIndicator(color = Glass.Accent)
                         if (comparing) Text("SEBELUM",
-                            color = Glass.TextPrimary, fontSize = 10.sp, letterSpacing = 2.sp,
+                            color = Glass.TextPrimary, fontSize = LarasType.Micro, letterSpacing = LarasType.TrackingSection,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.align(Alignment.TopStart)
                                 .padding(Glass.EdgePadding))
@@ -281,8 +371,8 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                     })
                     if (e.pickSubjectMode) {
                         Text("KETUK SUBJEK", color = Glass.AccentSoft,
-                            fontWeight = FontWeight.SemiBold, fontSize = 11.sp,
-                            letterSpacing = 2.sp,
+                            fontWeight = FontWeight.SemiBold, fontSize = LarasType.Caption,
+                            letterSpacing = LarasType.TrackingSection,
                             modifier = Modifier.align(Alignment.TopCenter)
                                 .padding(top = Glass.SpaceMd))
                     }
@@ -293,18 +383,24 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                     labels = listOf("FRAME", "HASIL"),
                     selectedIndex = if (showResult) 1 else 0,
                     modifier = Modifier.align(Alignment.BottomStart)
-                        .padding(horizontal = Glass.SpaceSm, vertical = 6.dp)
+                        .padding(horizontal = Glass.SpaceSm, vertical = Glass.SpaceSm)
                         .width(184.dp),
                     reduceMotion = reduceMotion,
                 ) { showResult = it == 1 }
             }
 
             // ---- Panel dashboard bawah bertingkat ----
-            val panelTarget = when (panelLevel) {
-                0 -> 168.dp
-                2 -> maxH * 0.74f
-                else -> maxH * 0.46f
-            }.coerceAtMost(maxH * 0.82f)
+            // v1.5.16: tinggi panel dihitung EditorPanelGeometry
+            // (terbatas + preview minimum dijamin) dan dipasang
+            // sebagai tinggi PASTI. JANGAN ganti ke
+            // heightIn(min = ...): anak weight(1f) di dalam panel
+            // akan mengembang setinggi layar dan menutupi preview
+            // (regresi v1.5.15 di HP user).
+            val panelTarget = EditorPanelGeometry.panelHeightDp(
+                level = panelLevel,
+                screenHeightDp = maxH.value,
+                hasStatusMessage = e.message != null,
+            ).dp
             val panelHeight by animateDpAsState(panelTarget,
                 if (reduceMotion) tween(0)
                 else spring(dampingRatio = 0.9f, stiffness = 380f), label = "panel")
@@ -314,7 +410,12 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                 HairlineDivider()
                 // Handle: seret naik/turun atau ketuk untuk ganti tingkat.
                 var dragAccum by remember { mutableFloatStateOf(0f) }
-                Box(Modifier.fillMaxWidth().padding(horizontal = Glass.EdgePadding).heightIn(min = 36.dp)
+                Box(Modifier.fillMaxWidth().padding(horizontal = Glass.EdgePadding)
+                    .heightIn(min = Glass.TouchTarget)
+                    .semantics {
+                        contentDescription = "Ubah tinggi panel"
+                        role = Role.Button
+                    }
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
                             onDragStart = { dragAccum = 0f },
@@ -329,7 +430,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                     .clickable { panelLevel = if (panelLevel == 2) 1 else panelLevel + 1 },
                     contentAlignment = Alignment.Center) {
                     Box(Modifier.width(40.dp).height(4.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(FrameRadius.PillPercent))
                         .background(Glass.TextMuted.copy(alpha = 0.55f)))
                 }
                 // v1.5.7: pil liquid glass per tool, indikator
@@ -343,7 +444,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                         DashTab.AI.ordinal else -1,
                     reduceMotion = reduceMotion,
                 ) { selectTab(DashTab.entries[it]) }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(Glass.SpaceSm))
                 // Isi tab (scroll sendiri; panel ciut menyembunyikannya).
                 if (panelLevel > 0) {
                     Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Glass.EdgePadding)) {
@@ -352,14 +453,14 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                             label = "tabContent") { current ->
                             Column(Modifier.fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(vertical = 10.dp)) {
+                                .padding(vertical = Glass.SpaceSm)) {
                                 when (current) {
                                     DashTab.CROP -> CropTab(vm, e, settings.learningCounts)
                                     DashTab.WARNA -> WarnaTab(vm, e)
                                     DashTab.AI -> AiTab(vm, e, models, modelDownload,
                                         armedDownload, { armedDownload = it })
                                 }
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(Glass.SpaceSm))
                             }
                         }
                     }
@@ -374,33 +475,35 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                         Glass.BottomZoneTop, Glass.BottomZone)))
                     .navigationBarsPadding()
                     .padding(horizontal = Glass.EdgePadding)) {
-                HairlineDivider(Modifier.padding(bottom = 8.dp))
+                HairlineDivider(Modifier.padding(bottom = Glass.SpaceSm))
                 // Pesan status + simpan/bagikan: selalu terlihat.
                 e.message?.let {
                     Text(it, color = if (e.saved != null) Glass.Ready else Glass.Warning,
-                        fontSize = 12.sp, maxLines = 2,
-                        modifier = Modifier.padding(vertical = 4.dp))
+                        fontSize = LarasType.Label, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(vertical = Glass.SpaceXs))
                 }
                 if (e.saved == null) {
                     // v1.5.2: Simpan mati selama AI berjalan — jangan
                     // menyimpan versi non-AI diam-diam. Aktif lagi
                     // begitu AI selesai/dibatalkan/gagal.
                     val saveEnabled = !e.saving && e.aiBusy == null
-                    Box(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                        .clip(RoundedCornerShape(Glass.RadiusMedium))
+                    Box(Modifier.fillMaxWidth()
+                        .heightIn(min = Glass.PrimaryActionHeight)
+                        .clip(RoundedCornerShape(FrameRadius.Medium))
                         .background(if (saveEnabled) Glass.Accent
                             else Glass.SurfaceRaised)
                         .clickable(enabled = saveEnabled) { saveWithPermission() }
-                        .padding(horizontal = 20.dp, vertical = 13.dp),
+                        .padding(horizontal = Glass.EdgePadding, vertical = Glass.Space12),
                         contentAlignment = Alignment.Center) {
                         Text(if (e.saving) "Menyimpan…" else "Simpan",
                             color = if (saveEnabled) Glass.OnAccent
                                 else Glass.TextMuted,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp)
+                            fontSize = LarasType.Button)
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Glass.Space12)) {
                         Button(onClick = {
                             try {
                                 context.startActivity(Intent(Intent.ACTION_VIEW).apply {
@@ -408,10 +511,13 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 })
                             } catch (_: Throwable) {}
-                        }, modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+                        }, modifier = Modifier.weight(1f)
+                                .heightIn(min = Glass.PrimaryActionHeight),
+                            shape = RoundedCornerShape(FrameRadius.Medium),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Glass.Accent, contentColor = Glass.OnAccent)) {
-                            Text("Buka", fontWeight = FontWeight.SemiBold)
+                            Text("Buka", fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(onClick = {
                             try {
@@ -422,16 +528,27 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
                                 }
                                 context.startActivity(Intent.createChooser(send, "Bagikan foto"))
                             } catch (_: Throwable) {}
-                        }, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
-                            Text("Bagikan", color = Glass.TextPrimary, fontWeight = FontWeight.Bold)
+                        }, modifier = Modifier.weight(1f)
+                                .heightIn(min = Glass.PrimaryActionHeight),
+                            shape = RoundedCornerShape(FrameRadius.Medium),
+                            border = androidx.compose.foundation.BorderStroke(
+                                Glass.BorderHairline, Glass.Hairline)) {
+                            Text("Bagikan", color = Glass.TextPrimary,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(onClick = { vm.closeEditor() },
-                            modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
-                            Text("Selesai", color = Glass.TextPrimary)
+                            modifier = Modifier.weight(1f)
+                                .heightIn(min = Glass.PrimaryActionHeight),
+                            shape = RoundedCornerShape(FrameRadius.Medium),
+                            border = androidx.compose.foundation.BorderStroke(
+                                Glass.BorderHairline, Glass.Hairline)) {
+                            Text("Selesai", color = Glass.TextPrimary, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(Glass.Space12))
                 }
             }
         }
@@ -443,7 +560,7 @@ fun EditorScreen(vm: CameraViewModel, e: EditorUiState) {
 private fun CropTab(vm: CameraViewModel, e: EditorUiState,
                     learningCounts: Map<String, Int>) {
     val source = e.sourceBitmap
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
         LearningLogic.prioritize(CandidateStyle.entries.toList(), learningCounts) {
             "style:" + it.name
         }.forEach { style ->
@@ -457,38 +574,47 @@ private fun CropTab(vm: CameraViewModel, e: EditorUiState,
             val cardScale by animateFloatAsState(if (isSel) 1.03f else 1f,
                 spring(stiffness = 500f), label = "cand")
             Column(Modifier.weight(1f).scale(cardScale)
-                .clickable { vm.selectStyle(style) }.padding(4.dp),
+                .clip(RoundedCornerShape(FrameRadius.Medium))
+                .semantics {
+                    contentDescription = "Gaya ${style.labelId}"
+                    role = Role.Button
+                    selected = isSel
+                }
+                .clickable { vm.selectStyle(style) }
+                .padding(Glass.SpaceXs),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 if (thumb != null) {
                     Image(thumb.asImageBitmap(), contentDescription = style.labelId,
                         modifier = Modifier.fillMaxWidth().height(64.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(if (isSel) 2.dp else 1.dp,
+                            .clip(RoundedCornerShape(FrameRadius.Small))
+                            .border(if (isSel) Glass.BorderEmphasis
+                                else Glass.BorderHairline,
                                 if (isSel) Glass.Accent else Glass.Hairline,
-                                RoundedCornerShape(8.dp)),
+                                RoundedCornerShape(FrameRadius.Small)),
                         contentScale = ContentScale.Crop)
                 } else {
                     Box(Modifier.fillMaxWidth().height(64.dp)
-                        .clip(RoundedCornerShape(8.dp)).background(Glass.SurfaceRaised))
+                        .clip(RoundedCornerShape(FrameRadius.Small)).background(Glass.SurfaceRaised))
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(Glass.SpaceXs))
                 Text("${style.labelId}${cand?.let { " ${it.score.toInt()}" } ?: ""}" +
                     if (LearningLogic.recommendedStyle(learningCounts) == style) " ★" else "",
                     color = if (isSel) Glass.AccentSoft else Glass.TextPrimary,
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    fontSize = LarasType.Body, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
     e.selected?.let { cand ->
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(Glass.SpaceSm))
         Text("Skor ${cand.score.toInt()} • ${(cand.confidence * 100).toInt()}%",
-            color = Glass.TextMuted, fontSize = 11.sp, letterSpacing = 1.sp)
+            color = Glass.TextMuted, fontSize = LarasType.Caption, letterSpacing = LarasType.TrackingNormal)
     }
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(Glass.Space12))
     SectionLabel("RASIO")
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(Glass.SpaceSm))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
         AspectChoice.entries.forEach { a ->
             Chip(a.label, selected = e.aspect == a) {
                 vm.selectAspect(a)
@@ -502,14 +628,14 @@ private fun CropTab(vm: CameraViewModel, e: EditorUiState,
     if (PlatformSafeArea.subjectInUnsafeZone(e.platform,
             e.activeCrop ?: com.df4tech.frameai.domain.NormRect(0f, 0f, 1f, 1f),
             e.primary?.box)) {
-        Text(PlatformSafeArea.warning(e.platform), color = Glass.Warning, fontSize = 12.sp,
-            modifier = Modifier.padding(top = 6.dp))
+        Text(PlatformSafeArea.warning(e.platform), color = Glass.Warning, fontSize = LarasType.Label,
+            modifier = Modifier.padding(top = Glass.SpaceSm))
     }
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(Glass.Space12))
     SectionLabel("PLATFORM")
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(Glass.SpaceSm))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
         PlatformPreset.entries.forEach { platform ->
             Chip(platform.label, selected = e.platform == platform) {
                 vm.selectPlatform(platform)
@@ -535,16 +661,16 @@ private fun WarnaTab(vm: CameraViewModel, e: EditorUiState) {
     if (e.colorModeAi) {
         val rec = e.colorRecommendation
         if (rec == null) {
-            Text("Analisis warna tidak tersedia.", color = Glass.TextMuted, fontSize = 13.sp)
+            Text("Analisis warna tidak tersedia.", color = Glass.TextMuted, fontSize = LarasType.Body)
         } else {
-            Text(rec.strategy.labelId, color = Glass.TextPrimary, fontSize = 15.sp,
+            Text(rec.strategy.labelId, color = Glass.TextPrimary, fontSize = LarasType.Title,
                 fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(Glass.SpaceXs))
-            Text(rec.explanationId, color = Glass.TextSecondary, fontSize = 13.sp,
-                lineHeight = 19.sp)
+            Text(rec.explanationId, color = Glass.TextSecondary, fontSize = LarasType.Body,
+                lineHeight = LarasType.LineBody)
             Spacer(Modifier.height(Glass.SpaceXs))
             Text("Keyakinan ${(rec.confidence * 100).toInt()}% • saran ${rec.suggestedPreset.label} ${(rec.suggestedIntensity * 100).toInt()}%",
-                color = Glass.TextMuted, fontSize = 11.sp)
+                color = Glass.TextMuted, fontSize = LarasType.Caption)
             Spacer(Modifier.height(Glass.SpaceSm))
             Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
                 TextAction("Terapkan saran", selected = true) { vm.acceptColorRecommendation() }
@@ -564,13 +690,18 @@ private fun WarnaTab(vm: CameraViewModel, e: EditorUiState) {
     EnhancePreset.entries.forEach { preset ->
         val sel = e.preset == preset
         Row(Modifier.fillMaxWidth().heightIn(min = Glass.RowHeight)
+            .semantics {
+                contentDescription = "Preset ${preset.label}"
+                role = Role.Button
+                selected = sel
+            }
             .clickable { vm.selectPreset(preset) }
             .padding(vertical = Glass.SpaceSm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Text(preset.label,
                 color = if (sel) Glass.TextPrimary else Glass.TextSecondary,
-                fontSize = 15.sp,
+                fontSize = LarasType.Title,
                 fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
             if (sel) Box(Modifier.size(6.dp).clip(CircleShape)
                 .background(Glass.Accent))
@@ -582,21 +713,19 @@ private fun WarnaTab(vm: CameraViewModel, e: EditorUiState) {
         verticalAlignment = Alignment.CenterVertically) {
         SectionLabel("INTENSITAS")
         Text("${(e.intensity * 100).toInt()}%", color = Glass.AccentSoft,
-            fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            fontSize = LarasType.BodyLarge, fontWeight = FontWeight.Bold)
     }
     Slider(value = e.intensity, onValueChange = { vm.setIntensity(it) },
-        colors = SliderDefaults.colors(thumbColor = Glass.Accent,
-            activeTrackColor = Glass.Accent, inactiveTrackColor = Glass.SurfaceRaised))
+        colors = larasSliderColors())
     // v1.5.6 slider Detail: tekstur halus adaptif bergerbang noise.
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
         SectionLabel("DETAIL")
         Text("${(e.detailAmount * 100).toInt()}%", color = Glass.AccentSoft,
-            fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            fontSize = LarasType.BodyLarge, fontWeight = FontWeight.Bold)
     }
     Slider(value = e.detailAmount, onValueChange = { vm.setDetailAmount(it) },
-        colors = SliderDefaults.colors(thumbColor = Glass.Accent,
-            activeTrackColor = Glass.Accent, inactiveTrackColor = Glass.SurfaceRaised))
+        colors = larasSliderColors())
 
 }
 
@@ -604,13 +733,12 @@ private fun WarnaTab(vm: CameraViewModel, e: EditorUiState) {
 private fun AiOffsetSlider(label: String, value: Float, onChange: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Glass.TextSecondary, fontSize = 13.sp)
+        Text(label, color = Glass.TextSecondary, fontSize = LarasType.Body)
         Text("${if (value > 0) "+" else ""}${(value * 100).toInt()}",
-            color = Glass.AccentSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            color = Glass.AccentSoft, fontSize = LarasType.Label, fontWeight = FontWeight.Bold)
     }
     Slider(value = value, onValueChange = onChange, valueRange = -0.5f..0.5f,
-        colors = SliderDefaults.colors(thumbColor = Glass.Accent,
-            activeTrackColor = Glass.Accent, inactiveTrackColor = Glass.SurfaceRaised))
+        colors = larasSliderColors())
 }
 
 // ---------------- Tab AI (di perangkat) ----------------
@@ -635,7 +763,7 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
                   modelDownload: String?,
                   armedDownload: String?, onArm: (String?) -> Unit) {
     SectionLabel("DI PERANGKAT")
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(Glass.SpaceSm))
     AI_FEATURES.forEach { feature ->
         val status = models.firstOrNull { it.model.id == feature.modelId }
         val installed = status?.installed == true
@@ -652,15 +780,18 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
                 }
                 .padding(vertical = Glass.SpaceSm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(Glass.Space12)) {
                 Column(Modifier.weight(1f)) {
                     Text(when {
                         busy && e.aiCancelling -> "Membatalkan…"
                         busy -> "Memproses…"
                         else -> feature.label
                     },
-                        color = Glass.TextPrimary, fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold)
+                        color = if (canRun || busy) Glass.TextPrimary
+                            else Glass.TextMuted,
+                        fontSize = LarasType.Title,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(when {
                         busy -> "${((e.aiProgress ?: 0f) * 100).toInt()}%"
                         downloading -> "Mengunduh ${(dlProgress * 100).toInt()}%"
@@ -669,33 +800,42 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
                             "${model.label} ${model.sizeLabel()} • sekarang ${feature.fallback}"
                         model != null -> "${model.label} ${model.sizeLabel()}"
                         else -> ""
-                    }, color = if (installed && !busy) Glass.Ready else Glass.TextMuted,
-                        fontSize = 11.sp)
+                    }, color = when {
+                        installed && !busy -> Glass.Ready
+                        !canRun && !busy -> Glass.TextMuted
+                        else -> Glass.TextMuted
+                    },
+                        fontSize = LarasType.Caption)
                 }
                 when {
                     busy -> TextButton(onClick = { vm.cancelAi() },
                         enabled = !e.aiCancelling,
-                        modifier = Modifier.heightIn(min = 48.dp)) {
+                        modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
                         Text("Batal",
                             color = if (e.aiCancelling) Glass.TextMuted
                                 else Glass.Danger,
                             fontWeight = FontWeight.Bold)
                     }
                     downloading -> TextButton(onClick = { vm.cancelModelDownload() },
-                        modifier = Modifier.heightIn(min = 48.dp)) {
+                        modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
                         Text("Batal", color = Glass.Danger, fontWeight = FontWeight.Bold)
                     }
-                    installed -> Text(if (feature.kind == "erase") "Coret ›" else "›",
-                        color = Glass.TextMuted, fontSize = 14.sp)
+                    installed -> Row(verticalAlignment =
+                        Alignment.CenterVertically) {
+                        if (feature.kind == "erase") Text("Coret",
+                            color = Glass.TextMuted,
+                            fontSize = LarasType.Body)
+                        LarasGlyph(LarasIcon.CHEVRON_RIGHT, Glass.TextMuted)
+                    }
                     model != null && armedDownload == model.id ->
                         TextButton(onClick = {
                             onArm(null); vm.downloadModel(model)
-                        }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        }, modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
                             Text("Unduh ${model.sizeLabel()}?", color = Glass.Warning,
                                 fontWeight = FontWeight.Bold)
                         }
                     model != null -> TextButton(onClick = { onArm(model.id) },
-                        modifier = Modifier.heightIn(min = 48.dp)) {
+                        modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
                         Text("Unduh", color = Glass.AccentSoft,
                             fontWeight = FontWeight.Bold)
                     }
@@ -704,9 +844,10 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
             if (busy || downloading) {
                 LinearProgressIndicator(
                     progress = { if (busy) (e.aiProgress ?: 0f) else dlProgress },
-                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .height(Glass.ProgressThickness),
                     color = Glass.Accent, trackColor = Glass.SurfaceRaised)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(Glass.SpaceSm))
             }
         }
         HairlineDivider()
@@ -716,40 +857,41 @@ private fun AiTab(vm: CameraViewModel, e: EditorUiState,
         .clickable(enabled = e.aiBusy == null) { vm.runAiFeature("inpaint") }
         .padding(vertical = Glass.SpaceSm),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(Glass.Space12)) {
         Column(Modifier.weight(1f)) {
             Text(when {
                 e.aiBusy == "inpaint" && e.aiCancelling -> "Membatalkan…"
                 e.aiBusy == "inpaint" -> "Memproses…"
                 else -> "Pengganggu tepi"
-            }, color = Glass.TextPrimary, fontSize = 15.sp)
+            }, color = Glass.TextPrimary, fontSize = LarasType.Title)
             Text(if (e.aiBusy == "inpaint")
                     "${((e.aiProgress ?: 0f) * 100).toInt()}%"
                 else "Otomatis • OpenCV",
-                color = Glass.TextMuted, fontSize = 11.sp)
+                color = Glass.TextMuted, fontSize = LarasType.Caption)
         }
         if (e.aiBusy == "inpaint") {
             TextButton(onClick = { vm.cancelAi() },
                 enabled = !e.aiCancelling,
-                modifier = Modifier.heightIn(min = 48.dp)) {
+                modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
                 Text("Batal",
                     color = if (e.aiCancelling) Glass.TextMuted else Glass.Danger,
                     fontWeight = FontWeight.Bold)
             }
         } else {
-            Text("›", color = Glass.TextMuted, fontSize = 18.sp)
+            LarasGlyph(LarasIcon.CHEVRON_RIGHT, Glass.TextMuted)
         }
     }
     if (e.aiBusy == "inpaint") {
         LinearProgressIndicator(
             progress = { e.aiProgress ?: 0f },
-            modifier = Modifier.fillMaxWidth().height(3.dp),
+            modifier = Modifier.fillMaxWidth()
+                        .height(Glass.ProgressThickness),
             color = Glass.Accent, trackColor = Glass.SurfaceRaised)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(Glass.SpaceSm))
     }
     HairlineDivider()
-    Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Spacer(Modifier.height(Glass.SpaceSm))
+    Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
         if (e.aiResult != null) Chip("Buang hasil") { vm.clearAiResult() }
         val missing = models.filter { !it.installed }
         if (missing.isNotEmpty()) {
@@ -822,10 +964,11 @@ private fun EraseOverlay(vm: CameraViewModel, e: EditorUiState) {
         })
         // Kontrol coret di tepi bawah foto: ukuran kuas + aksi.
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            .background(Glass.Ink.copy(alpha = 0.72f))
+            .background(Glass.Ink.copy(alpha = Glass.AlphaScrimStrong))
             .navigationBarsPadding()
             .padding(horizontal = Glass.EdgePadding, vertical = Glass.SpaceXs)) {
-            Row(Modifier.fillMaxWidth(),
+            Row(Modifier.fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Glass.SpaceXs)) {
@@ -848,7 +991,7 @@ private fun EraseOverlay(vm: CameraViewModel, e: EditorUiState) {
                 if (e.aiBusy == "erase") {
                     Text(if (e.aiCancelling) "Membatalkan…"
                         else "Memproses ${((e.aiProgress ?: 0f) * 100).toInt()}%",
-                        color = Glass.TextSecondary, fontSize = 13.sp)
+                        color = Glass.TextSecondary, fontSize = LarasType.Body)
                     TextAction("Batalkan", enabled = !e.aiCancelling) {
                         vm.cancelAi()
                     }
@@ -859,7 +1002,7 @@ private fun EraseOverlay(vm: CameraViewModel, e: EditorUiState) {
             }
         }
         Text("CORET OBJEK", color = Glass.AccentSoft,
-            fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 2.sp,
+            fontWeight = FontWeight.SemiBold, fontSize = LarasType.Caption, letterSpacing = LarasType.TrackingSection,
             modifier = Modifier.align(Alignment.TopCenter)
                 .padding(top = Glass.SpaceMd))
     }

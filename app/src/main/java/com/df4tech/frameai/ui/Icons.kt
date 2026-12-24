@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,7 +40,7 @@ enum class LarasIcon {
 
 @Composable
 fun LarasGlyph(icon: LarasIcon, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(20.dp)) {
+    Canvas(modifier.size(Glass.IconSize)) {
         val w = size.width
         val h = size.height
         val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round,
@@ -265,7 +267,9 @@ fun IconAction(
     onClick: () -> Unit,
 ) {
     Box(
-        Modifier.size(48.dp)
+        Modifier.size(Glass.TouchTarget)
+            // v1.5.15 ripple lingkaran mengikuti glyph, bukan persegi.
+            .clip(CircleShape)
             .semantics { contentDescription = label; role = Role.Button }
             .clickable(enabled = enabled) { onClick() },
         contentAlignment = Alignment.Center,

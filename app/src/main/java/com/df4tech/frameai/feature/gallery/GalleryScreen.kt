@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -93,7 +94,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -117,7 +121,9 @@ import com.df4tech.frameai.core.gallery.contentUri
 import com.df4tech.frameai.core.gallery.coverUri
 import com.df4tech.frameai.ui.GalleryHeaderLogic
 import com.df4tech.frameai.ui.GalleryHeaderMode
+import com.df4tech.frameai.ui.FrameRadius
 import com.df4tech.frameai.ui.Glass
+import com.df4tech.frameai.ui.LarasType
 import com.df4tech.frameai.ui.IconAction
 import com.df4tech.frameai.ui.LarasGlyph
 import com.df4tech.frameai.ui.LarasIcon
@@ -462,13 +468,13 @@ fun GalleryScreen(
             // tab/aksi yang bertransformasi normal/cari/seleksi/album.
             // Sebelumnya: header+subtitle, banner, segmen, judul album,
             // cari+urut, bar seleksi = sampai 6 baris bertumpuk.
-            Spacer(Modifier.height(64.dp)) // ruang island melayang
+            Spacer(Modifier.height(64.dp)) // ruang island: 48 + margin 8 + celah 8
             val headerMode = GalleryHeaderLogic.mode(selectionMode, searchOpen)
             Crossfade(targetState = headerMode,
                 animationSpec = tween(if (reduceMotion) 0 else 240),
                 label = "galleryHeader") { mode ->
                 Row(
-                    Modifier.fillMaxWidth().height(48.dp)
+                    Modifier.fillMaxWidth().height(Glass.TouchTarget)
                         .padding(horizontal = Glass.SpaceSm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -479,8 +485,9 @@ fun GalleryScreen(
                                 selectedIds = emptySet()
                             }
                             Text("${selectedIds.size} dipilih",
-                                color = Glass.TextPrimary, fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                color = Glass.TextPrimary, fontSize = LarasType.Title,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f))
                             TextAction("Semua") { selectAll() }
                             IconAction(LarasIcon.SHARE, "Bagikan",
@@ -505,22 +512,26 @@ fun GalleryScreen(
                                 searchOpen = false
                                 query = ""
                             }
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            Box(Modifier.weight(1f)
+                                .heightIn(min = Glass.TouchTarget),
+                                contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
                                     Text("Cari nama / album", color = Glass.TextMuted,
-                                        fontSize = 15.sp)
+                                        fontSize = LarasType.Title, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
                                 }
                                 BasicTextField(
                                     value = query,
                                     onValueChange = { query = it },
                                     singleLine = true,
                                     textStyle = TextStyle(color = Glass.TextPrimary,
-                                        fontSize = 15.sp),
+                                        fontSize = LarasType.Title),
                                     cursorBrush = SolidColor(Glass.Accent),
                                     modifier = Modifier.fillMaxWidth()
                                         .focusRequester(focusRequester)
-                                        .heightIn(min = 48.dp)
-                                        .padding(vertical = 14.dp),
+                                        .heightIn(min = Glass.TouchTarget)
+                                        .wrapContentHeight(
+                                            Alignment.CenterVertically),
                                 )
                             }
                             if (query.isNotEmpty()) {
@@ -540,21 +551,28 @@ fun GalleryScreen(
                                     selectedAlbum = null
                                 }
                                 Text(albumSel.name, color = Glass.TextPrimary,
-                                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                    fontSize = LarasType.Title, fontWeight = FontWeight.SemiBold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f))
                             } else {
-                                BoxWithConstraints(Modifier.weight(1f).height(48.dp)) {
+                                BoxWithConstraints(Modifier.weight(1f).height(Glass.TouchTarget)) {
                                     val tabWidth = maxWidth / GalleryTab.values().size
                                     val indicatorX by animateDpAsState(
-                                        targetValue = tabWidth * tab.ordinal + 10.dp,
+                                        targetValue = tabWidth * tab.ordinal + Glass.Space12,
                                         animationSpec = if (reduceMotion) tween(0)
                                             else spring(dampingRatio = 0.95f, stiffness = 260f),
                                         label = "tabIndicator")
                                     Row(Modifier.fillMaxSize()) {
                                         GalleryTab.values().forEach { item ->
                                             Box(
-                                                Modifier.weight(1f).height(48.dp)
+                                                Modifier.weight(1f)
+                                                    .height(Glass.TouchTarget)
+                                                    .semantics {
+                                                        contentDescription =
+                                                            item.labelId
+                                                        role = Role.Tab
+                                                        selected = tab == item
+                                                    }
                                                     .clickable {
                                                         if (tab != item) {
                                                             tab = item
@@ -570,18 +588,23 @@ fun GalleryScreen(
                                                     color = if (tab == item)
                                                         Glass.AccentSoft
                                                     else Glass.TextSecondary,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (tab == item)
-                                                        FontWeight.SemiBold
-                                                    else FontWeight.Normal,
-                                                    maxLines = 1)
+                                                    fontSize = LarasType.Label,
+                                                    // Bobot tetap dua sisi:
+                                                    // lebar teks tidak
+                                                    // melompat saat pindah
+                                                    // tab (pola nav v1.5.6).
+                                                    fontWeight =
+                                                        FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow =
+                                                        TextOverflow.Ellipsis)
                                             }
                                         }
                                     }
                                     Box(Modifier.offset(x = indicatorX)
                                         .align(Alignment.BottomStart)
-                                        .width(tabWidth - 20.dp).height(2.dp)
-                                        .clip(RoundedCornerShape(50))
+                                        .width(tabWidth - Glass.Space12 * 2).height(Glass.BorderEmphasis)
+                                        .clip(RoundedCornerShape(FrameRadius.PillPercent))
                                         .background(Glass.Accent))
                                 }
                             }
@@ -603,13 +626,15 @@ fun GalleryScreen(
             // Banner akses sebagian: satu baris ramping kontekstual.
             if (accessLevel == GalleryAccessLevel.PARTIAL) {
                 Row(
-                    Modifier.fillMaxWidth().height(48.dp)
+                    Modifier.fillMaxWidth().heightIn(min = Glass.TouchTarget)
                         .background(Glass.SurfaceRaised)
                         .padding(start = Glass.EdgePadding, end = Glass.SpaceSm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Akses sebagian", color = Glass.TextSecondary,
-                        fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        fontSize = LarasType.Body, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f))
                     TextAction("Pilih lagi") { requestPermissions() }
                 }
                 HairlineDivider()
@@ -635,9 +660,10 @@ fun GalleryScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         CircularProgressIndicator(
-                            color = Glass.Accent, modifier = Modifier.size(28.dp))
+                            color = Glass.Accent,
+                            modifier = Modifier.size(Glass.ProgressSize))
                         Spacer(Modifier.height(Glass.SpaceMd))
-                        Text("Memuat…", color = Glass.TextMuted, fontSize = 13.sp)
+                        Text("Memuat…", color = Glass.TextMuted, fontSize = LarasType.Body)
                     }
 
                     loadError && photos.isEmpty() && albums.isEmpty() -> GalleryMessageState(
@@ -724,7 +750,7 @@ fun GalleryScreen(
                                 color = Glass.Accent,
                                 modifier = Modifier.align(Alignment.BottomCenter)
                                     .padding(bottom = Glass.NavContentClearance + Glass.SpaceMd)
-                                    .size(24.dp))
+                                    .size(Glass.ProgressSize))
                         }
                     }
                 }
@@ -740,7 +766,9 @@ fun GalleryScreen(
             Snackbar(
                 containerColor = Glass.SurfaceRaised,
                 contentColor = Glass.TextPrimary,
-            ) { Text(data.visuals.message, fontSize = 13.sp) }
+                shape = RoundedCornerShape(FrameRadius.Medium),
+            ) { Text(data.visuals.message, fontSize = LarasType.Body,
+                maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
 
         // Viewer fullscreen
@@ -798,16 +826,17 @@ private fun SortAction(
     Box {
         IconAction(LarasIcon.SORT, "Urut: ${sort.labelId}") { onOpen() }
         DropdownMenu(expanded = expanded, onDismissRequest = onDismiss,
-            containerColor = Glass.SurfaceRaised) {
+            containerColor = Glass.SurfaceRaised,
+            shape = RoundedCornerShape(FrameRadius.Medium)) {
             GallerySort.values().forEach { option ->
                 DropdownMenuItem(
                     text = {
                         Text(option.labelId,
                             color = if (option == sort) Glass.AccentSoft
-                            else Glass.TextPrimary, fontSize = 14.sp)
+                            else Glass.TextPrimary, fontSize = LarasType.BodyLarge)
                     },
                     onClick = { onPick(option) },
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = Glass.TouchTarget),
                 )
             }
         }
@@ -834,14 +863,19 @@ private fun PhotoCell(
     LaunchedEffect(photo.id, thumbPx) {
         if (bitmap == null) bitmap = loader.load(uri, thumbPx, thumbPx)
     }
+    val isSelected = selected
     Box(
         Modifier.aspectRatio(1f)
             .background(Glass.SurfaceDeep)
             .then(
-                if (selected) Modifier.border(2.dp, Glass.Accent)
+                if (selected) Modifier.border(Glass.BorderEmphasis, Glass.Accent)
                 else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .semantics { contentDescription = photo.displayName },
+            .semantics {
+                contentDescription = photo.displayName
+                role = Role.Button
+                if (selectionMode) this.selected = isSelected
+            },
     ) {
         val bmp = bitmap
         if (bmp != null) {
@@ -853,8 +887,10 @@ private fun PhotoCell(
             )
         }
         if (photo.isFavorite) {
-            Box(Modifier.align(Alignment.BottomStart).padding(6.dp).size(20.dp)
-                .clip(CircleShape).background(Glass.Ink.copy(alpha = 0.45f)),
+            Box(Modifier.align(Alignment.BottomStart)
+                    .padding(Glass.SpaceSm).size(Glass.IconSize)
+                .clip(CircleShape)
+                    .background(Glass.Ink.copy(alpha = Glass.AlphaScrim)),
                 contentAlignment = Alignment.Center) {
                 LarasGlyph(LarasIcon.STAR_FILLED, Glass.AccentSoft,
                     Modifier.size(12.dp))
@@ -862,10 +898,13 @@ private fun PhotoCell(
         }
         if (selectionMode) {
             Box(
-                Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp)
+                Modifier.align(Alignment.TopEnd).padding(Glass.SpaceSm)
+                    .size(Glass.IconMedium)
                     .clip(CircleShape)
-                    .background(if (selected) Glass.Accent else Glass.Ink.copy(alpha = 0.45f))
-                    .border(1.dp, if (selected) Glass.Accent else Glass.Hairline, CircleShape),
+                    .background(if (selected) Glass.Accent
+                        else Glass.Ink.copy(alpha = Glass.AlphaScrim))
+                    .border(Glass.BorderHairline,
+                        if (selected) Glass.Accent else Glass.Hairline, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 if (selected) {
@@ -896,7 +935,7 @@ private fun AlbumRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(48.dp).clip(RoundedCornerShape(6.dp))
+            Modifier.size(Glass.TouchTarget).clip(RoundedCornerShape(FrameRadius.Small))
                 .background(Glass.SurfaceDeep),
         ) {
             val bmp = bitmap
@@ -911,12 +950,12 @@ private fun AlbumRow(
         }
         Spacer(Modifier.width(Glass.SpaceMd))
         Column(Modifier.weight(1f)) {
-            Text(album.name, color = Glass.TextPrimary, fontSize = 15.sp,
+            Text(album.name, color = Glass.TextPrimary, fontSize = LarasType.Title,
                 fontWeight = FontWeight.SemiBold, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
-            Text("${album.count} foto", color = Glass.TextMuted, fontSize = 12.sp)
+            Text("${album.count} foto", color = Glass.TextMuted, fontSize = LarasType.Label)
         }
-        Text("›", color = Glass.TextMuted, fontSize = 20.sp)
+        LarasGlyph(LarasIcon.CHEVRON_RIGHT, Glass.TextMuted)
     }
 }
 
@@ -1006,13 +1045,14 @@ private fun GalleryViewer(
         } else {
             CircularProgressIndicator(
                 color = Glass.Accent,
-                modifier = Modifier.align(Alignment.Center).size(28.dp))
+                modifier = Modifier.align(Alignment.Center)
+                    .size(Glass.ProgressSize))
         }
 
         // Bar atas: tutup + navigasi
         Row(
             Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                .background(Glass.Ink.copy(alpha = 0.72f))
+                .background(Glass.Ink.copy(alpha = Glass.AlphaScrimStrong))
                 .padding(horizontal = Glass.SpaceSm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1027,12 +1067,12 @@ private fun GalleryViewer(
         // Info ringkas + aksi
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Glass.SurfaceDeep.copy(alpha = 0.94f))
+                .background(Glass.SurfaceDeep.copy(alpha = Glass.AlphaOverlayStrong))
                 .navigationBarsPadding()
                 .padding(start = Glass.EdgePadding, end = Glass.EdgePadding,
                     top = Glass.SpaceSm, bottom = Glass.SpaceSm),
         ) {
-            Text(photo.displayName, color = Glass.TextPrimary, fontSize = 14.sp,
+            Text(photo.displayName, color = Glass.TextPrimary, fontSize = LarasType.BodyLarge,
                 fontWeight = FontWeight.SemiBold, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
             Text(
@@ -1042,7 +1082,7 @@ private fun GalleryViewer(
                     GalleryLogic.formatSize(photo.sizeBytes),
                     photo.albumName,
                 ).joinToString(" • "),
-                color = Glass.TextMuted, fontSize = 12.sp, maxLines = 1,
+                color = Glass.TextMuted, fontSize = LarasType.Label, maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(Modifier.fillMaxWidth(),
@@ -1068,14 +1108,18 @@ private fun ViewerAction(
     color: androidx.compose.ui.graphics.Color, onClick: () -> Unit,
 ) {
     Column(
-        Modifier.width(72.dp).heightIn(min = 56.dp).clickable { onClick() }
-            .padding(vertical = 6.dp),
+        Modifier.width(72.dp).heightIn(min = Glass.RowHeight)
+            .clip(RoundedCornerShape(FrameRadius.Medium))
+            .semantics { contentDescription = label; role = Role.Button }
+            .clickable { onClick() }
+            .padding(vertical = Glass.SpaceSm),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         LarasGlyph(icon, color)
-        Spacer(Modifier.height(3.dp))
-        Text(label, color = color, fontSize = 11.sp)
+        Spacer(Modifier.height(Glass.SpaceXs))
+        Text(label, color = color, fontSize = LarasType.Caption,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1097,11 +1141,16 @@ private fun GalleryMessageState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, color = Glass.TextSecondary, fontSize = 15.sp)
+        LarasGlyph(LarasIcon.MARK, Glass.Accent,
+            Modifier.size(Glass.IconLarge))
+        Spacer(Modifier.height(Glass.SpaceMd))
+        Text(title, color = Glass.TextSecondary, fontSize = LarasType.Title,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(Glass.SpaceLg))
         Button(
             onClick = onPrimary,
-            modifier = Modifier.heightIn(min = 52.dp),
+            modifier = Modifier.heightIn(min = Glass.ButtonHeight),
+            shape = RoundedCornerShape(FrameRadius.Medium),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Glass.Accent, contentColor = Glass.OnAccent),
         ) {
@@ -1111,8 +1160,9 @@ private fun GalleryMessageState(
             Spacer(Modifier.height(Glass.SpaceSm))
             OutlinedButton(
                 onClick = onSecondary,
-                modifier = Modifier.heightIn(min = 52.dp),
-                border = BorderStroke(1.dp, Glass.Hairline),
+                modifier = Modifier.heightIn(min = Glass.ButtonHeight),
+            shape = RoundedCornerShape(FrameRadius.Medium),
+                border = BorderStroke(Glass.BorderHairline, Glass.Hairline),
             ) {
                 Text(secondaryLabel, color = Glass.TextPrimary)
             }
@@ -1121,8 +1171,9 @@ private fun GalleryMessageState(
             Spacer(Modifier.height(Glass.SpaceSm))
             OutlinedButton(
                 onClick = onTertiary,
-                modifier = Modifier.heightIn(min = 52.dp),
-                border = BorderStroke(1.dp, Glass.Hairline),
+                modifier = Modifier.heightIn(min = Glass.ButtonHeight),
+            shape = RoundedCornerShape(FrameRadius.Medium),
+                border = BorderStroke(Glass.BorderHairline, Glass.Hairline),
             ) {
                 Text(tertiaryLabel, color = Glass.TextPrimary)
             }
