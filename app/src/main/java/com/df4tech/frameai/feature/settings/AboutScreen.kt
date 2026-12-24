@@ -44,9 +44,12 @@ fun AboutScreen(onBack: () -> Unit = {}, embedded: Boolean = false) {
         } catch (_: Throwable) { "?" }
     }
     Column(
-        Modifier.fillMaxSize()
-            .then(if (embedded) Modifier else
-                Modifier.background(Glass.Ink).statusBarsPadding())
+        // v1.5.14 tertanam di panel: scroll dimiliki panel
+        // (satu verticalScroll tahap 2), bukan layar ini —
+        // scroll bersarang searah menelan gestur di jendela morph.
+        if (embedded) Modifier.fillMaxWidth()
+        else Modifier.fillMaxSize().background(Glass.Ink)
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
     ) {
         if (!embedded) {

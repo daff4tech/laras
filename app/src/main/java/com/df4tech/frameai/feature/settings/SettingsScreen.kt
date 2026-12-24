@@ -24,10 +24,15 @@ import com.df4tech.frameai.ui.Glass
 import com.df4tech.frameai.ui.HairlineDivider
 import com.df4tech.frameai.ui.SectionLabel
 import com.df4tech.frameai.ui.IconAction
+import com.df4tech.frameai.ui.LarasGlyph
 import com.df4tech.frameai.ui.LarasIcon
 import com.df4tech.frameai.ui.SettingsCategory
 import com.df4tech.frameai.ui.TextAction
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 
 /**
  * Pengaturan v1.5.0 sebagai destinasi navigasi (bukan hanya dialog):
@@ -57,6 +62,15 @@ fun SettingsScreen(
     effectiveTier: PerfTier = PerfTier.TINGGI,
     /** v1.5.6: null = semua (lama); non-null = isi subkategori panel. */
     category: SettingsCategory? = null,
+    /**
+     * v1.5.14 tertanam di panel Dynamic Island: panel yang
+     * memiliki SATU verticalScroll untuk seluruh isi tahap 2.
+     * Layar ini tidak lagi membawa scroll/fillMaxSize/
+     * statusBarsPadding sendiri — scroll bersarang searah di
+     * dalam jendela morph membuat gestur tertelan dan isi panel
+     * terasa tidak bisa di-scroll (laporan user).
+     */
+    embedded: Boolean = false,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -69,7 +83,9 @@ fun SettingsScreen(
     }
     var crash by remember { mutableStateOf(CrashReporter.lastCrash(context)) }
     Column(
-        Modifier.fillMaxSize().background(Glass.Ink)
+        if (embedded) Modifier.fillMaxWidth()
+            .padding(horizontal = Glass.EdgePadding)
+        else Modifier.fillMaxSize().background(Glass.Ink)
             .statusBarsPadding()
             .padding(horizontal = Glass.EdgePadding)
             .verticalScroll(rememberScrollState())
@@ -297,34 +313,39 @@ fun SettingsScreen(
 /**
  * v1.5.6 tahap 1 panel Pengaturan (±1/4 layar): daftar subkategori.
  * Semua isi Pengaturan lama terpetakan di sini, tidak ada yang hilang.
+ *
+ * v1.5.14 atas instruksi user ("ubah semua tulisan menjadi logo
+ * saja"): subkategori tampil sebagai ikon/logo saja tanpa label
+ * teks — satu baris lima ubin ikon vektor gaya LARAS (arang-
+ * brass), nama subkategori tetap ada sebagai contentDescription
+ * untuk aksesibilitas, dan judul tahap 2 menyebut kategorinya
+ * agar konteks tidak hilang sesudah diketuk.
  */
 @Composable
 fun SettingsMenuPanel(onCategory: (SettingsCategory) -> Unit) {
-    // v1.5.7: grid dua kolom agar kelima subkategori muat utuh di
-    // panel tahap 1 (±1/4 layar) — sebelumnya daftar vertikal
-    // memotong baris "Gaya" di tepi bawah panel.
     val cats = SettingsCategory.entries
-    Column(Modifier.fillMaxWidth()
+    Row(Modifier.fillMaxWidth()
         .padding(horizontal = Glass.SpaceMd, vertical = Glass.SpaceSm),
-        verticalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
-        cats.chunked(2).forEach { rowCats ->
-            Row(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
-                rowCats.forEach { cat ->
-                    Column(Modifier.weight(1f).heightIn(min = 54.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                        .background(Glass.SurfaceRaised.copy(alpha = 0.55f))
-                        .clickable { onCategory(cat) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.Center) {
-                        Text(cat.labelId, color = Glass.TextPrimary,
-                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1)
-                        Text(cat.subtitleId, color = Glass.TextMuted,
-                            fontSize = 11.sp, maxLines = 1)
-                    }
+        horizontalArrangement = Arrangement.spacedBy(Glass.SpaceSm)) {
+        cats.forEach { cat ->
+            val icon = when (cat) {
+                SettingsCategory.MODEL -> LarasIcon.MODEL_AI
+                SettingsCategory.KAMERA -> LarasIcon.CAMERA
+                SettingsCategory.GAYA -> LarasIcon.STYLE
+                SettingsCategory.PRIVASI -> LarasIcon.PRIVACY
+                SettingsCategory.TENTANG -> LarasIcon.ABOUT
+            }
+            Box(Modifier.weight(1f).heightIn(min = 64.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                .background(Glass.SurfaceRaised.copy(alpha = 0.55f))
+                .semantics {
+                    contentDescription = cat.labelId
+                    role = Role.Button
                 }
-                if (rowCats.size == 1) Spacer(Modifier.weight(1f))
+                .clickable { onCategory(cat) },
+                contentAlignment = Alignment.Center) {
+                LarasGlyph(icon, Glass.AccentSoft,
+                    Modifier.size(28.dp))
             }
         }
     }

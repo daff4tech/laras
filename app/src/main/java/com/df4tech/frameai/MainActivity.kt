@@ -24,6 +24,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -224,7 +225,8 @@ class MainActivity : ComponentActivity() {
                                 previewStabilize =
                                     appSettings.previewStabilize,
                                 profile = profile,
-                                onFlashUnavailable = { flash = false })
+                                onFlashUnavailable = { flash = false },
+                                onToggleLens = { lensRequest++ })
                             Destination.GALLERY -> GalleryScreen(
                                 onEditPhoto = { uri -> vm.openEditor(uri) },
                                 onOpenAppSettings = {
@@ -458,19 +460,44 @@ class MainActivity : ComponentActivity() {
                                                     style = centeredTextStyle(11.sp),
                                                     fontWeight = FontWeight.SemiBold,
                                                     letterSpacing = 2.sp,
+                                                    // v1.5.14 baseline
+                                                    // bersama: 11sp
+                                                    // digeser turun agar
+                                                    // duduk segaris
+                                                    // dengan Grid/Flash/
+                                                    // Putar 13sp.
                                                     modifier = Modifier.offset(
                                                         x = IslandGeometry
                                                             .opticalShiftDp(2f).dp,
                                                         y = IslandGeometry
-                                                            .TEXT_OPTICAL_OFFSET_DP.dp))
+                                                            .textBaselineOffsetDp(11f).dp))
                                             }
-                                            TextAction("Grid", selected = grid) {
+                                            // v1.5.14 offset baseline
+                                            // bersama: cadangan garis
+                                            // bawah TextAction
+                                            // dikompensasi agar
+                                            // baseline Grid/Flash/
+                                            // Putar segaris LARAS.
+                                            val islandTextModifier =
+                                                Modifier.offset(y =
+                                                    IslandGeometry
+                                                        .textBaselineOffsetDp(
+                                                            13f,
+                                                            IslandGeometry
+                                                                .TEXT_ACTION_UNDERLINE_RESERVE_DP)
+                                                        .dp)
+                                            TextAction("Grid", selected = grid,
+                                                modifier = islandTextModifier) {
                                                 grid = !grid
                                             }
-                                            TextAction("Flash", selected = flash) {
+                                            TextAction("Flash", selected = flash,
+                                                modifier = islandTextModifier) {
                                                 flash = !flash
                                             }
-                                            TextAction("Putar") { lensRequest++ }
+                                            TextAction("Putar",
+                                                modifier = islandTextModifier) {
+                                                lensRequest++
+                                            }
                                         } else {
                                             // v1.5.6: target sentuh 48dp
                                             // dari Box, teks di pusat
@@ -606,7 +633,16 @@ class MainActivity : ComponentActivity() {
                                 .border(1.dp, Glass.Hairline,
                                     RoundedCornerShape(
                                         SettingsPanelGeometry.CORNER_RADIUS_DP.dp))
-                                .clickable(enabled = false) {},
+                                // v1.5.14 ketuk area kosong panel
+                                // tertelan di sini (tidak tembus ke
+                                // scrim), tanpa indication; gestur
+                                // drag tetap milik scroll isi panel
+                                // karena scrollable anak menang
+                                // sesudah touch slop.
+                                .clickable(
+                                    interactionSource = remember {
+                                        MutableInteractionSource() },
+                                    indication = null) {},
                         ) {
                             Column(Modifier.fillMaxSize()
                                 .graphicsLayer { alpha = contentAlpha }) {
@@ -645,7 +681,20 @@ class MainActivity : ComponentActivity() {
                                         closeSettings()
                                     }
                                 }
+                                // v1.5.14 SATU verticalScroll
+                                // memiliki seluruh isi panel kedua
+                                // tahap (menu ikon + isi subkategori)
+                                // di dalam jendela morph 1/4 -> 1/2;
+                                // layar isi tidak membawa scroll
+                                // sendiri (bersarang searah menelan
+                                // gestur — laporan user: panel
+                                // tidak bisa di-scroll). State scroll
+                                // lahir ulang per tahap/kategori.
+                                key(panelState.stage, panelState.category) {
+                                val panelScroll = rememberScrollState()
                                 Box(Modifier.weight(1f).fillMaxWidth()) {
+                                  Column(Modifier.fillMaxSize()
+                                      .verticalScroll(panelScroll)) {
                                     when (panelState.stage) {
                                         SettingsPanelStage.MENU ->
                                             SettingsMenuPanel { cat ->
@@ -709,11 +758,29 @@ class MainActivity : ComponentActivity() {
                                                         vm.detectedTier,
                                                     effectiveTier =
                                                         profile.tier,
-                                                    category = cat)
+                                                    category = cat,
+                                                    embedded = true)
                                             }
                                         }
                                         SettingsPanelStage.CLOSED -> {}
                                     }
+                                    Spacer(Modifier.height(Glass.SpaceMd))
+                                  }
+                                  // Indikator scroll tipis: hanya
+                                  // tampil bila isi memang lebih
+                                  // tinggi dari jendela panel.
+                                  if (panelScroll.maxValue > 0) {
+                                      val frac = panelScroll.value.toFloat() /
+                                          panelScroll.maxValue.toFloat()
+                                      Box(Modifier.align(Alignment.TopEnd)
+                                          .padding(end = 6.dp, top = 8.dp)
+                                          .offset(y = (frac * 120f).dp)
+                                          .width(3.dp).height(36.dp)
+                                          .clip(RoundedCornerShape(50))
+                                          .background(Glass.Accent
+                                              .copy(alpha = 0.55f)))
+                                  }
+                                }
                                 }
                             }
                         }

@@ -169,10 +169,13 @@ fun TextAction(
     label: String,
     selected: Boolean = false,
     enabled: Boolean = true,
+    // v1.5.14 pemanggil island meneruskan offset baseline
+    // bersama (IslandGeometry.textBaselineOffsetDp).
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Column(
-        Modifier.heightIn(min = 48.dp)
+        modifier.heightIn(min = 48.dp)
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

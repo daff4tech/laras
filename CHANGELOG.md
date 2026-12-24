@@ -1,3 +1,41 @@
+# LARAS v1.5.14 (code28) — 2026-12-24
+
+Lima perbaikan dari uji HP pengguna:
+
+- Stabilisasi viewfinder ditulis ulang: kompensasi lama mengikuti
+  noise sensor mentah sehingga preview bergetar. Kini low-pass
+  berbasis waktu, deadband, gain lebih kecil, spring teredam kritis
+  tanpa osilasi, gain memudar saat sensor bergetar keras, dan
+  EIS/OIS HAL diaktifkan bila perangkat mendukungnya.
+- Panel Pengaturan bisa di-scroll (scroll bersarang dihilangkan),
+  subkategori tahap 1 menjadi ikon saja tanpa tulisan.
+- Pil zoom 1x|2x ringkas pas isi, tidak memanjang.
+- Kunci AF/AE diganti konsep: tekan lama di viewfinder memicu kunci
+  dan slide bar kecerahan baru muncul di samping titik kunci;
+  default tidak ada slider.
+- Tulisan Dynamic Island satu baseline sejajar; ikon putar kamera
+  tepat di tengah lingkarannya.
+- Tes 192/192 lulus. Tester Helio G35 RAM 4 GB melaporkan mode
+  kamera terasa lebih ringan (profil Ringan).
+
+# LARAS v1.5.13 (code27) — 2026-12-24
+
+Perbaikan audit atas v1.5.12 (v1.5.12 sebaiknya dilewati):
+
+- State UI dan kamera tidak lagi berbeda sesudah rebind: zoom/EV
+  pilihan diterapkan ulang, kunci AF/AE jujur sesudah ganti profil.
+- Thumbnail hasil terakhir menghormati EXIF.
+- Profil Ringan/reduce-motion dihormati pil zoom; pil 2x hanya
+  tampil bila maks zoom lensa benar-benar mencapai 2x.
+
+# LARAS v1.5.12 (code26) — 2026-12-24
+
+- UI bawah kamera pola kamera bawaan, ciri LARAS dipertahankan:
+  putar kamera kiri, shutter tengah, thumbnail hasil terakhir kanan.
+- Pil zoom 1x|2x morph menjadi slider horizontal logaritmik sampai
+  10x atau maks perangkat (ditampilkan jujur), zoom halus spring.
+- Kunci AF/AE dan slider eksposur (konsepnya diganti di v1.5.14).
+
 # LARAS v1.5.11 (code25) — 2026-12-23
 
 - Fase 0 audit performa (`docs/PERFORMANCE_AUDIT.md`) + Fase 1

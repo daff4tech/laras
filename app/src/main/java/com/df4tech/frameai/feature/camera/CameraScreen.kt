@@ -16,6 +16,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +47,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.df4tech.frameai.core.camera.CameraController
 import com.df4tech.frameai.core.camera.LevelLogic
 import com.df4tech.frameai.core.camera.PreviewStabilizer
+import com.df4tech.frameai.core.camera.ZoomLogic
+import com.df4tech.frameai.core.camera.AfAeLock
+import com.df4tech.frameai.core.camera.AfAeLogic
+import com.df4tech.frameai.core.camera.AfAeGestureLogic
+import com.df4tech.frameai.core.camera.LockOverlayGeometry
+import com.df4tech.frameai.core.camera.ZoomPillGeometry
+import com.df4tech.frameai.core.camera.ExposureLogic
+import com.df4tech.frameai.ui.LarasGlyph
+import com.df4tech.frameai.ui.LarasIcon
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.df4tech.frameai.core.perf.PerformanceProfile
 import androidx.compose.ui.graphics.graphicsLayer
 import com.df4tech.frameai.ui.Glass
@@ -57,6 +79,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import com.df4tech.frameai.core.storage.PhotoStore
 import androidx.compose.ui.draw.scale
 import kotlinx.coroutines.launch
 
@@ -76,6 +100,7 @@ fun CameraScreen(
     grid: Boolean = false,
     lensRequest: Int = 0,
     onFlashUnavailable: () -> Unit = {},
+    onToggleLens: () -> Unit = {},
     // v1.5.8 horizon assist + water level dan stabilisasi
     // goyangan pratinjau (Pengaturan > Kamera, default aktif).
     horizonAssist: Boolean = true,
@@ -123,6 +148,71 @@ fun CameraScreen(
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var capturing by remember { mutableStateOf(false) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    // v1.5.12 zoom pil/slider, kunci AF/AE, kompensasi EV.
+    // v1.5.13 maks zoom mulai belum-diketahui (null): UI tidak
+    // mengklaim 2x/"maks 10x" sebelum bind melaporkan rentang
+    // nyata perangkat/lensa yang aktif.
+    var deviceMaxZoom by remember { mutableStateOf<Float?>(null) }
+    var targetZoom by remember { mutableStateOf(1f) }
+    var zoomExpanded by remember { mutableStateOf(false) }
+    var afAeLock by remember { mutableStateOf(AfAeLock.OFF) }
+    // v1.5.14 titik tekan lama yang dikunci (fraksi viewfinder);
+    // null = tidak terkunci, tidak ada kotak/slider kecerahan.
+    var lockPoint by remember { mutableStateOf<Offset?>(null) }
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var evRange by remember { mutableStateOf(Triple(0, 0, 0f)) }
+    var evIndex by remember { mutableStateOf(0) }
+    val reduceMotion = rememberReduceMotion(profile.reduceAnimations)
+    val displayedLogZoom by animateFloatAsState(
+        kotlin.math.ln(targetZoom.coerceAtLeast(1f)),
+        // v1.5.13 profil Ringan/reduce-motion: zoom snap tanpa
+        // spring per frame.
+        if (reduceMotion) tween(durationMillis = 0)
+        else spring(dampingRatio = 0.92f, stiffness = 260f), label = "zoom")
+    val displayedZoom = kotlin.math.exp(displayedLogZoom)
+    LaunchedEffect(displayedZoom) { controller.setZoomRatio(displayedZoom) }
+    LaunchedEffect(controller) {
+        controller.onZoomRange = { _, max ->
+            deviceMaxZoom = max
+            targetZoom = ZoomLogic.clampZoom(targetZoom, max)
+        }
+        controller.onExposureRange = { min, max, step ->
+            evRange = Triple(min, max, step)
+            evIndex = evIndex.coerceIn(min, max)
+        }
+        // v1.5.13 label kunci mengikuti keadaan nyata sesudah
+        // rebind (lepas/terapkan ulang dari controller).
+        controller.onAfAeLockChanged = {
+            afAeLock = it
+            if (!AfAeLogic.isLocked(it)) lockPoint = null
+        }
+    }
+    // Ganti kamera/sesi: kunci AF/AE lepas, zoom kembali 1x.
+    // Rentang zoom/EV lensa lama tidak diklaim untuk lensa baru
+    // sampai bind melaporkannya; indeks EV dipertahankan dan
+    // dijepit callback rentang baru.
+    LaunchedEffect(lensRequest) {
+        if (lensRequest > 0) {
+            afAeLock = AfAeLock.OFF; lockPoint = null
+            targetZoom = 1f; zoomExpanded = false
+            deviceMaxZoom = null; evRange = Triple(0, 0, 0f)
+        }
+    }
+    // Back: tutup slider zoom dulu, lalu lepas kunci AF/AE.
+    BackHandler(enabled = zoomExpanded ||
+        AfAeLogic.isLocked(afAeLock)) {
+        when (AfAeGestureLogic.decide(
+            AfAeLogic.isLocked(afAeLock), zoomExpanded,
+            AfAeGestureLogic.Gesture.BACK)) {
+            AfAeGestureLogic.Action.CLOSE_ZOOM -> zoomExpanded = false
+            AfAeGestureLogic.Action.UNLOCK -> {
+                controller.unlockAfAe()
+                afAeLock = AfAeLock.OFF; lockPoint = null
+            }
+            else -> {}
+        }
+    }
 
     // v1.5.6 sinyal Adaptif: ISO/eksposur CaptureResult + sensor
     // cahaya bila ada (semua opsional, universal).
@@ -197,28 +287,61 @@ fun CameraScreen(
                         }
                         val rawLevel = LevelLogic.fromUpVector(
                             up[0], up[1], up[2])
+                        val now = System.currentTimeMillis()
+                        val dt = if (lastMs == 0L)
+                            profile.sensorIntervalMs / 1000f
+                        else ((now - lastMs) / 1000f)
+                            .coerceIn(0.001f, 0.25f)
+                        // v1.5.14 smoothing tampilan horizon
+                        // berbasis WAKTU (tau 0,15 dtk), bukan
+                        // alpha tetap per-event: laju sensor yang
+                        // berubah tidak lagi mengubah kekuatan
+                        // saringan dan menggetarkan garis horizon.
                         val prevLevel = smoothLevel
+                        val displayAlpha = 1f -
+                            kotlin.math.exp(-dt / 0.15f)
                         val lv = if (prevLevel == null) rawLevel else
                             LevelLogic.Level(
                                 prevLevel.rollDeg +
-                                    (rawLevel.rollDeg - prevLevel.rollDeg) * 0.35f,
+                                    (rawLevel.rollDeg - prevLevel.rollDeg) *
+                                        displayAlpha,
                                 prevLevel.pitchDeg +
-                                    (rawLevel.pitchDeg - prevLevel.pitchDeg) * 0.35f)
+                                    (rawLevel.pitchDeg - prevLevel.pitchDeg) *
+                                        displayAlpha)
                         smoothLevel = lv
-                        val now = System.currentTimeMillis()
-                        val dt = if (lastMs == 0L) 0.02f
-                            else (now - lastMs) / 1000f
-                        // Batasi recomposition ~30 fps; sensor boleh
-                        // lebih cepat untuk spring stabilisasi.
                         if (now - lastMs >= profile.sensorIntervalMs ||
                             lastMs == 0L) {
                             lastMs = now
-                            level = lv
-                            compensation = if (stabilizeEffective)
-                                stabilizer.update(lv,
-                                    dt.coerceAtLeast(
-                                        profile.sensorIntervalMs / 1000f))
-                            else PreviewStabilizer.Compensation()
+                            // Tulis state hanya bila berubah nyata:
+                            // transform preview tidak di-relayout
+                            // per frame untuk perubahan tak terlihat.
+                            val curLevel = level
+                            if (curLevel == null ||
+                                kotlin.math.abs(lv.rollDeg -
+                                    curLevel.rollDeg) > 0.03f ||
+                                kotlin.math.abs(lv.pitchDeg -
+                                    curLevel.pitchDeg) > 0.03f) {
+                                level = lv
+                            }
+                            if (stabilizeEffective) {
+                                // Stabilizer menerima level mentah
+                                // dan menyaringnya sendiri (low-pass
+                                // + deadband + gain adaptif).
+                                val next = stabilizer.update(rawLevel, dt)
+                                val cur = compensation
+                                if (kotlin.math.abs(next.rotationDeg -
+                                        cur.rotationDeg) > 0.01f ||
+                                    kotlin.math.abs(next.shiftX -
+                                        cur.shiftX) > 0.0002f ||
+                                    kotlin.math.abs(next.shiftY -
+                                        cur.shiftY) > 0.0002f) {
+                                    compensation = next
+                                }
+                            } else if (compensation !=
+                                PreviewStabilizer.Compensation()) {
+                                compensation =
+                                    PreviewStabilizer.Compensation()
+                            }
                         }
                     } catch (_: Throwable) { /* sensor opsional */ }
                 }
@@ -289,8 +412,6 @@ fun CameraScreen(
     LaunchedEffect(configuration.orientation) {
         controller.setTargetRotation(displayRotation(context))
     }
-
-    val reduceMotion = rememberReduceMotion(profile.reduceAnimations)
 
     LaunchedEffect(flash) {
         if (!controller.setFlash(flash) && flash) {
@@ -376,11 +497,70 @@ fun CameraScreen(
                 }
             }
             .onSizeChanged { viewSize = it }.pointerInput(Unit) {
-            detectTapGestures { offset ->
-                previewView?.let { controller.tapFocus(it, offset.x, offset.y) }
-                if (viewSize.width > 0 && viewSize.height > 0)
-                    vm.setUserPoint(offset.x / viewSize.width, offset.y / viewSize.height)
-            }
+            // v1.5.14 konsep AF/AE baru: ketuk singkat =
+            // tap-to-focus (atau melepas kunci / menutup slider
+            // zoom); tekan lama = kunci AF/AE di titik itu dan
+            // slide bar kecerahan muncul di samping kotak kunci.
+            // Default tidak ada pil gembok dan tidak ada slider.
+            detectTapGestures(
+                onTap = { offset ->
+                    when (AfAeGestureLogic.decide(
+                        AfAeLogic.isLocked(afAeLock), zoomExpanded,
+                        AfAeGestureLogic.Gesture.TAP)) {
+                        AfAeGestureLogic.Action.CLOSE_ZOOM ->
+                            zoomExpanded = false
+                        AfAeGestureLogic.Action.UNLOCK -> {
+                            controller.unlockAfAe()
+                            afAeLock = AfAeLock.OFF; lockPoint = null
+                        }
+                        AfAeGestureLogic.Action.FOCUS -> {
+                            previewView?.let {
+                                controller.tapFocus(it, offset.x, offset.y) }
+                            if (viewSize.width > 0 && viewSize.height > 0)
+                                vm.setUserPoint(
+                                    offset.x / viewSize.width,
+                                    offset.y / viewSize.height)
+                        }
+                        else -> {}
+                    }
+                },
+                onLongPress = { offset ->
+                    when (AfAeGestureLogic.decide(
+                        AfAeLogic.isLocked(afAeLock), zoomExpanded,
+                        AfAeGestureLogic.Gesture.LONG_PRESS)) {
+                        AfAeGestureLogic.Action.UNLOCK -> {
+                            controller.unlockAfAe()
+                            afAeLock = AfAeLock.OFF; lockPoint = null
+                        }
+                        AfAeGestureLogic.Action.LOCK -> {
+                            val pv = previewView
+                            if (pv != null && viewSize.width > 0 &&
+                                viewSize.height > 0) {
+                                val result = controller.lockAfAe(
+                                    pv, offset.x, offset.y)
+                                if (AfAeLogic.isLocked(result)) {
+                                    afAeLock = result
+                                    lockPoint = Offset(
+                                        offset.x / viewSize.width,
+                                        offset.y / viewSize.height)
+                                    zoomExpanded = false
+                                    haptics.performHapticFeedback(
+                                        HapticFeedbackType.LongPress)
+                                    vm.setUserPoint(
+                                        offset.x / viewSize.width,
+                                        offset.y / viewSize.height)
+                                } else {
+                                    afAeLock = AfAeLock.OFF
+                                    lockPoint = null
+                                    vm.setError(
+                                        "Kunci AF/AE tidak didukung " +
+                                            "perangkat ini")
+                                }
+                            }
+                        }
+                        else -> {}
+                    }
+                })
         })
 
         // Grid sepertiga tipis (opsional) + titik subjek: reticle halus.
@@ -433,6 +613,10 @@ fun CameraScreen(
         // kanan) DIHAPUS — navigasi bawah v1.5.0 sudah menyediakan
         // Galeri/Atur; yang tersisa hanya status + jepret, berhenti
         // NavContentClearance di atas inset agar utuh di atas toolbar.
+        // v1.5.12 susunan bawah pola kamera bawaan, ciri LARAS
+        // dipertahankan: pil zoom di atas shutter, putar kamera
+        // kiri, shutter tengah besar, thumbnail hasil terakhir
+        // kanan; pil Kamera|Galeri tetap di bawah zona ini.
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .navigationBarsPadding()
             .padding(start = Glass.EdgePadding, end = Glass.EdgePadding,
@@ -443,8 +627,36 @@ fun CameraScreen(
                     letterSpacing = 1.5.sp)
                 Spacer(Modifier.height(Glass.SpaceXs))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
+            ZoomPillSlider(
+                zoom = displayedZoom, targetZoom = targetZoom,
+                deviceMax = deviceMaxZoom, expanded = zoomExpanded,
+                reduceMotion = reduceMotion,
+                onToggle = { zoomExpanded = !zoomExpanded },
+                onSelect = { z ->
+                    targetZoom = ZoomLogic.clampZoom(z,
+                        deviceMaxZoom ?: ZoomLogic.PRODUCT_MAX_ZOOM) },
+                onDragFraction = { f ->
+                    targetZoom = ZoomLogic.fractionToZoom(f,
+                        deviceMaxZoom ?: ZoomLogic.PRODUCT_MAX_ZOOM) })
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
+                // Putar kamera (kiri).
+                Box(Modifier.size(56.dp).clip(CircleShape)
+                    .background(Glass.Ink.copy(alpha = 0.45f))
+                    .border(1.dp, Glass.Hairline, CircleShape)
+                    .semantics {
+                        contentDescription = "Putar kamera"
+                        role = Role.Button
+                    }
+                    .clickable { onToggleLens() },
+                    contentAlignment = Alignment.Center) {
+                    // v1.5.14 ikon vektor simetris terhadap pusat
+                    // lingkaran (glif teks lama tidak tepat tengah).
+                    LarasGlyph(LarasIcon.FLIP_CAMERA,
+                        Glass.TextPrimary, Modifier.size(28.dp))
+                }
                 val shutterScale by animateFloatAsState(
                     if (capturing) 0.88f else 1f, spring(dampingRatio = 0.9f, stiffness = 420f), label = "shutter")
                 // Jepret: cincin putih + inti brass (pola shutter pro).
@@ -462,6 +674,74 @@ fun CameraScreen(
                         contentAlignment = Alignment.Center) {
                         if (capturing) Text("…", color = Glass.OnAccent, fontSize = 24.sp)
                     }
+                }
+                // Thumbnail hasil terakhir (kanan) -> galeri.
+                LastPhotoThumb(uri = state.lastPhoto, onClick = onOpenGallery)
+            }
+        }
+
+        // v1.5.14 overlay kunci AF/AE: hanya ada selama terkunci
+        // (tekan lama). Kotak fokus brass di titik kunci + label
+        // jujur per dukungan HAL + slide bar kecerahan vertikal
+        // di samping kotak (muncul beranimasi, hilang saat kunci
+        // lepas). Default: tidak ada apa-apa di sini.
+        val lockedNow = AfAeLogic.isLocked(afAeLock)
+        val lp = lockPoint
+        if (lockedNow && lp != null && viewSize.width > 0) {
+            val viewWidthDp = with(density) { viewSize.width.toDp().value }
+            val viewHeightDp = with(density) { viewSize.height.toDp().value }
+            val centerX = LockOverlayGeometry
+                .clampedCenterXDp(lp.x, viewWidthDp)
+            val centerY = LockOverlayGeometry
+                .clampedCenterYDp(lp.y, viewHeightDp)
+            val boxDp = LockOverlayGeometry.BOX_SIZE_DP
+            val appear by animateFloatAsState(1f,
+                if (reduceMotion) tween(0)
+                else spring(dampingRatio = 0.85f, stiffness = 380f),
+                label = "lockAppear")
+            Box(Modifier.offset(
+                    x = (centerX - boxDp / 2f).dp,
+                    y = (centerY - boxDp / 2f).dp)
+                .size(boxDp.dp)
+                .graphicsLayer {
+                    alpha = appear
+                    scaleX = 0.85f + 0.15f * appear
+                    scaleY = 0.85f + 0.15f * appear
+                }
+                .border(2.dp, Glass.Accent, RoundedCornerShape(10.dp))) {
+                // Label kunci di atas kotak.
+                Box(Modifier.align(Alignment.TopCenter)
+                    .offset(y = (-34).dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Glass.Accent)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Text(AfAeLogic.label(afAeLock),
+                        color = Glass.OnAccent, fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                // Slide bar kecerahan di samping kotak; sisi
+                // dipilih agar tidak keluar layar / menabrak
+                // water level tepi.
+                if (AfAeGestureLogic.showsBrightnessSlider(
+                        lockedNow, evRange.second > evRange.first)) {
+                    val onLeft = LockOverlayGeometry.sliderOnLeft(lp.x)
+                    ExposureSlider(
+                        modifier = Modifier
+                            .align(if (onLeft) Alignment.CenterStart
+                                else Alignment.CenterEnd)
+                            .offset(x = if (onLeft)
+                                (-(LockOverlayGeometry.SLIDER_WIDTH_DP +
+                                    LockOverlayGeometry.SLIDER_GAP_DP)).dp
+                            else (LockOverlayGeometry.SLIDER_WIDTH_DP +
+                                LockOverlayGeometry.SLIDER_GAP_DP).dp),
+                        index = evIndex, minIndex = evRange.first,
+                        maxIndex = evRange.second, step = evRange.third,
+                        onIndex = { idx ->
+                            evIndex = idx
+                            controller.setExposureIndex(idx) },
+                        onReset = {
+                            evIndex = 0
+                            controller.setExposureIndex(0) })
                 }
             }
         }
@@ -567,6 +847,214 @@ if (lv != null) {
 }
 
 }
+
+/** v1.5.12 pil zoom 1x|2x yang morph melebar jadi slider
+ *  horizontal sampai 10x (atau maks perangkat). Jendela melebar
+ *  dulu, isi slider menyusul (alpha tertunda). */
+@Composable
+private fun ZoomPillSlider(
+    zoom: Float, targetZoom: Float, deviceMax: Float?,
+    expanded: Boolean, reduceMotion: Boolean,
+    onToggle: () -> Unit, onSelect: (Float) -> Unit,
+    onDragFraction: (Float) -> Unit,
+) {
+    val progress by animateFloatAsState(
+        if (expanded) 1f else 0f,
+        // v1.5.13 reduceMotion benar-benar dihormati: morph snap
+        // (profil Ringan tidak membayar spring per frame).
+        if (reduceMotion) tween(durationMillis = 0)
+        else spring(dampingRatio = 0.92f, stiffness = 300f),
+        label = "zoomMorph")
+    // v1.5.14 pil tertutup ringkas pas isi (66dp untuk 1x|2x,
+    // bukan 132dp memanjang); slider terbuka tetap 308dp.
+    val marks = ZoomLogic.pillMarks(deviceMax)
+    val showsLabel = ZoomLogic.showsCurrentLabel(targetZoom, deviceMax)
+    val width = ZoomPillGeometry.widthDp(
+        progress, marks.size, showsLabel).dp
+    val height = ZoomPillGeometry.heightDp(progress).dp
+    val pillAlpha = (1f - progress * 2f).coerceIn(0f, 1f)
+    val sliderAlpha = ((progress - 0.45f) * 2f).coerceIn(0f, 1f)
+    // Pemetaan slider memakai batas produk selama rentang nyata
+    // belum dilaporkan; klaim tampilannya tetap jujur (pil 2x dan
+    // label maks hanya sesudah bind melaporkan kemampuan).
+    val mappingMax = deviceMax ?: ZoomLogic.PRODUCT_MAX_ZOOM
+    Box(Modifier.width(width).height(height)
+        .clip(RoundedCornerShape(50))
+        .background(Glass.Ink.copy(alpha = 0.55f))
+        .border(1.dp, Glass.Hairline, RoundedCornerShape(50)),
+        contentAlignment = Alignment.Center) {
+        if (pillAlpha > 0.01f) {
+            Row(Modifier.graphicsLayer { alpha = pillAlpha },
+                verticalAlignment = Alignment.CenterVertically) {
+                for (mark in marks) {
+                    val active = kotlin.math.abs(targetZoom - mark) < 0.08f
+                    Box(Modifier.size(
+                        ZoomPillGeometry.MARK_DIAMETER_DP.dp)
+                        .clip(CircleShape)
+                        .background(if (active) Glass.Accent
+                            else Color.Transparent)
+                        .clickable {
+                            if (active) onToggle() else onSelect(mark)
+                        },
+                        contentAlignment = Alignment.Center) {
+                        Text(ZoomLogic.label(mark),
+                            color = if (active) Glass.OnAccent
+                                else Glass.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (showsLabel) {
+                    Text(ZoomLogic.label(zoom), color = Glass.AccentSoft,
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .width(ZoomPillGeometry
+                                .CURRENT_LABEL_WIDTH_DP.dp)
+                            .clickable { onToggle() },
+                        textAlign = androidx.compose.ui.text.style
+                            .TextAlign.Center)
+                }
+            }
+        }
+        if (sliderAlpha > 0.01f) {
+            var trackWidth by remember { mutableStateOf(1f) }
+            Column(Modifier.fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .graphicsLayer { alpha = sliderAlpha },
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(ZoomLogic.label(zoom), color = Glass.AccentSoft,
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(ZoomLogic.maxLabel(deviceMax)
+                            ?.let { "maks $it" } ?: "",
+                        color = Glass.TextSecondary, fontSize = 11.sp)
+                }
+                Box(Modifier.fillMaxWidth().height(26.dp)
+                    .onSizeChanged { trackWidth = it.width.toFloat() }
+                    .pointerInput(mappingMax) {
+                        detectDragGestures(
+                            onDragStart = { off ->
+                                onDragFraction(off.x / trackWidth) },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                onDragFraction(
+                                    change.position.x / trackWidth) })
+                    }
+                    .pointerInput(mappingMax) {
+                        detectTapGestures { off ->
+                            onDragFraction(off.x / trackWidth) }
+                    },
+                    contentAlignment = Alignment.CenterStart) {
+                    val fraction = ZoomLogic.zoomToFraction(
+                        targetZoom, mappingMax)
+                    Box(Modifier.fillMaxWidth().height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Glass.TextPrimary.copy(alpha = 0.25f)))
+                    Box(Modifier.fillMaxWidth(fraction).height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Glass.Accent))
+                    for (mark in ZoomLogic.marks(mappingMax)) {
+                        val mf = ZoomLogic.zoomToFraction(mark, mappingMax)
+                        Box(Modifier.fillMaxWidth()
+                            .wrapContentWidth(Alignment.Start)
+                            .offset(x = (mf * 272f).dp)
+                            .size(3.dp).clip(CircleShape)
+                            .background(Glass.TextPrimary.copy(alpha = 0.7f)))
+                    }
+                    Box(Modifier.fillMaxWidth()
+                        .wrapContentWidth(Alignment.Start)
+                        .offset(x = (fraction * 272f - 9f).dp)
+                        .size(18.dp).clip(CircleShape)
+                        .background(Glass.Accent)
+                        .border(2.dp, Glass.TextPrimary, CircleShape))
+                }
+            }
+        }
+    }
+}
+
+/** Thumbnail hasil terakhir; kosong = lingkaran kaca bergaris. */
+@Composable
+private fun LastPhotoThumb(uri: android.net.Uri?, onClick: () -> Unit) {
+    val context = LocalContext.current
+    var bmp by remember(uri) {
+        mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(uri) {
+        // v1.5.13 jalur teruji PhotoStore.loadBitmap: menghormati
+        // EXIF (foto portrait tidak tampil miring di thumbnail).
+        bmp = if (uri == null) null else
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try { PhotoStore.loadBitmap(context, uri, 256) }
+                catch (_: Throwable) { null }
+            }
+    }
+    Box(Modifier.size(56.dp).clip(CircleShape)
+        .background(Glass.Ink.copy(alpha = 0.45f))
+        .border(1.5.dp, Glass.TextPrimary.copy(alpha = 0.85f), CircleShape)
+        .clickable { onClick() },
+        contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) {
+            Image(b.asImageBitmap(), contentDescription = "Hasil terakhir",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop)
+        } else {
+            LarasGlyph(LarasIcon.GALLERY, Glass.TextSecondary,
+                Modifier.size(24.dp))
+        }
+    }
+}
+
+/** v1.5.14 slide bar kecerahan vertikal di samping kotak kunci
+ *  AF/AE (hanya tampil selama terkunci): geser = EV, ketuk
+ *  ganda = netral. */
+@Composable
+private fun ExposureSlider(
+    modifier: Modifier, index: Int, minIndex: Int, maxIndex: Int,
+    step: Float, onIndex: (Int) -> Unit, onReset: () -> Unit,
+) {
+    var trackHeight by remember { mutableStateOf(1f) }
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        LarasGlyph(LarasIcon.SUN, Glass.AccentSoft,
+            Modifier.size(20.dp))
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.width(34.dp).height(180.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Glass.Ink.copy(alpha = 0.4f))
+            .border(1.dp, Glass.Hairline, RoundedCornerShape(50))
+            .onSizeChanged { trackHeight = it.height.toFloat() }
+            .pointerInput(minIndex, maxIndex) {
+                detectVerticalDragGestures(
+                    onDragStart = { off ->
+                        onIndex(ExposureLogic.fractionToIndex(
+                            1f - off.y / trackHeight, minIndex, maxIndex)) },
+                    onVerticalDrag = { change, _ ->
+                        change.consume()
+                        onIndex(ExposureLogic.fractionToIndex(
+                            1f - change.position.y / trackHeight,
+                            minIndex, maxIndex)) })
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = { onReset() })
+            },
+            contentAlignment = Alignment.BottomCenter) {
+            val fraction = ExposureLogic.indexToFraction(
+                index, minIndex, maxIndex)
+            Box(Modifier.fillMaxWidth()
+                .fillMaxHeight(fraction.coerceIn(0.03f, 1f))
+                .background(Glass.Accent.copy(alpha = 0.55f)))
+            Box(Modifier.align(Alignment.Center)
+                .fillMaxWidth().height(1.dp)
+                .background(Glass.TextPrimary.copy(alpha = 0.5f)))
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(ExposureLogic.label(index, step),
+            color = Glass.TextPrimary, fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold)
+    }
+}
+
 
 private fun displayRotation(context: Context): Int =
     if (Build.VERSION.SDK_INT >= 30) {

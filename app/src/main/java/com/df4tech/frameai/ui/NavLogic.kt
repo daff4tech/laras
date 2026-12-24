@@ -375,6 +375,51 @@ object IslandGeometry {
      */
     const val TEXT_LINE_HEIGHT_RATIO = 1.0f
     const val TEXT_OPTICAL_OFFSET_DP = -1f
+
+    /**
+     * v1.5.14 baseline bersama teks island expanded (laporan user
+     * + screenshot bergaris merah: "LARAS Grid Flash Putar" tidak
+     * sejajar, harusnya duduk tepat di atas satu garis dasar).
+     * Akar masalah: tiap teks dipusatkan sendiri-sendiri — LARAS
+     * 11sp baseline-nya lebih tinggi dari Grid/Flash/Putar 13sp,
+     * dan TextAction mencadangkan ruang garis bawah (4dp jarak +
+     * 2dp garis) di bawah teks sehingga baseline-nya bergeser
+     * lagi. Sekarang offset tiap teks dihitung agar baseline
+     * semuanya jatuh pada garis yang sama: pusat baris +
+     * baseline teks acuan 13sp + offset optik.
+     */
+    const val BASELINE_REFERENCE_SP = 13f
+    /** Baseline dari pusat kotak teks ter-trim (ascent/descent
+     *  Roboto): ~0,346 x ukuran font. */
+    const val BASELINE_FROM_CENTER_RATIO = 0.346f
+    /** Ruang yang dicadangkan TextAction di bawah teks untuk
+     *  garis bawah terpilih: padding atas 4dp + garis 2dp. */
+    const val TEXT_ACTION_UNDERLINE_RESERVE_DP = 6f
+
+    fun baselineFromCenterDp(fontSizeSp: Float): Float =
+        fontSizeSp * BASELINE_FROM_CENTER_RATIO
+
+    /**
+     * Offset vertikal (dp, + = turun) untuk teks [fontSizeSp]
+     * yang dipusatkan di baris island, agar baseline-nya sama
+     * dengan teks acuan 13sp. [underlineReserveDp] = ruang di
+     * bawah teks di dalam wadahnya (TextAction: 6dp; teks polos
+     * dalam Box terpusat: 0) — cadangan itu mengangkat teks
+     * setengahnya dari pusat wadah, jadi dikompensasi balik.
+     */
+    fun textBaselineOffsetDp(fontSizeSp: Float,
+                             underlineReserveDp: Float = 0f): Float =
+        baselineFromCenterDp(BASELINE_REFERENCE_SP) -
+            baselineFromCenterDp(fontSizeSp) +
+            underlineReserveDp / 2f + TEXT_OPTICAL_OFFSET_DP
+
+    /** Posisi baseline akhir relatif pusat baris; harus sama
+     *  untuk semua teks island expanded apa pun ukuran/cadangan
+     *  garis bawahnya (invarian yang diuji unit test). */
+    fun alignedBaselineDp(fontSizeSp: Float,
+                          underlineReserveDp: Float = 0f): Float =
+        textBaselineOffsetDp(fontSizeSp, underlineReserveDp) -
+            underlineReserveDp / 2f + baselineFromCenterDp(fontSizeSp)
 }
 
 /**

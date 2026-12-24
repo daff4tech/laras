@@ -2,7 +2,7 @@
 
 > Sebelumnya FRAME AI — nama kini LARAS, dari "selaras": komposisi dan warna diseimbangkan AI. Repositori ini dipertahankan dari masa Frame; riwayat, release, dan CI tidak dibuat ulang.
 
-![Version](https://img.shields.io/badge/version-1.5.11-C9A15A)
+![Version](https://img.shields.io/badge/version-1.5.14-C9A15A)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-14120F)
 ![Architecture](https://img.shields.io/badge/arch-arm64--v8a-14120F)
@@ -52,6 +52,14 @@ meluncur beranimasi saat berganti tool, teks seperlunya.
   level vertikal simetris di tepi kiri-kanan viewfinder, pratinjau
   yang lebih mulus, dan stabilisasi goyangan tampilan; semuanya bisa
   dimatikan di Pengaturan > Kamera.
+- **Kontrol kamera pola kamera bawaan** — putar kamera kiri, shutter
+  tengah, thumbnail hasil terakhir kanan; pil zoom ringkas 1x|2x yang
+  morph jadi slider logaritmik sampai maks perangkat; tekan lama di
+  viewfinder mengunci AF/AE dan memunculkan slide bar kecerahan
+  (default bersih tanpa slider); stabilisasi viewfinder ditulis ulang
+  (low-pass + deadband + spring teredam kritis + EIS/OIS bila HAL
+  mendukung) agar tidak bergetar; panel Pengaturan bisa di-scroll
+  dengan subkategori ikon saja.
 - **Tentang** — pengenalan aplikasi & developer DF4TECH dengan logo
   dan banner resmi, dari Pengaturan.
 - Hasil disimpan sebagai JPEG terpisah ke `Pictures/LARAS`;
@@ -109,11 +117,12 @@ build debug memakai debug keystore bawaan Android Studio/Gradle.
 
 ## Status jujur
 
-- **Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB, Android 16). Belum diuji di perangkat lain.**
-- v1.5.11 lulus 165/165 unit test, build terverifikasi, dan CI hijau;
-  fitur terbarunya (pil liquid glass, horizon assist + water level,
-  stabilisasi viewfinder, perbaikan cache sesi editor) belum teruji
-  di HP fisik — vonis akhir di perangkat pengguna.
+- **Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB, Android 16).**
+  Tester pertama di Helio G35 RAM 4 GB melaporkan mode kamera terasa
+  lebih ringan dengan profil Ringan; perangkat lain belum diuji.
+- v1.5.14 lulus 192/192 unit test dan build terverifikasi; vonis
+  akhir fitur terbarunya (stabilisasi viewfinder, kunci AF/AE tekan
+  lama, pil zoom) di perangkat pengguna.
 - Spesifikasi minimum di atas adalah estimasi; perangkat selain
   Infinix NOTE 50X 5G belum diuji, jadi kecepatan inferensi dan
   pengalaman di perangkat lain bisa berbeda.

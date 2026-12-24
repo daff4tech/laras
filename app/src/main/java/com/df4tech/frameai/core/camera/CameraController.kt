@@ -53,6 +53,26 @@ object CaptureQuality {
 class CameraController(private val context: Context) {
     /** ISO + waktu eksposur nyata dari CaptureResult (bila HAL memberi). */
     @Volatile var onExposureSample: ((iso: Int?, exposureMs: Float?) -> Unit)? = null
+    /** v1.5.12 rentang zoom nyata perangkat (min, maks) sesudah bind. */
+    @Volatile var onZoomRange: ((min: Float, max: Float) -> Unit)? = null
+    /** v1.5.12 rentang kompensasi EV (minIndex, maxIndex, langkah). */
+    @Volatile var onExposureRange: ((min: Int, max: Int, step: Float) -> Unit)? = null
+    /** v1.5.13 keadaan kunci AF/AE berubah dari sisi controller
+     *  (lepas/terapkan ulang sesudah rebind) agar label UI jujur. */
+    @Volatile var onAfAeLockChanged: ((AfAeLock) -> Unit)? = null
+    @Volatile private var lastFocusPoint: androidx.camera.core.MeteringPoint? = null
+    // v1.5.13 target pilihan pengguna disimpan di controller dan
+    // diterapkan ulang di akhir bind(): rebind (ganti lensa/profil)
+    // tidak lagi mengembalikan kamera ke zoom 1x / EV 0 sementara
+    // UI tetap menampilkan pilihan lama, dan pilihan yang dibuat
+    // selama bind async belum selesai tidak hilang.
+    @Volatile private var targetZoomRatio: Float = 1f
+    @Volatile private var targetEvIndex: Int = 0
+    @Volatile private var lastSentZoom: Float? = null
+    @Volatile private var lockState: AfAeLock = AfAeLock.OFF
+    @Volatile private var lockPoint: androidx.camera.core.MeteringPoint? = null
+    /** Lensa hasil bind terakhir yang berhasil; null = belum pernah. */
+    @Volatile private var boundLensFacing: Int? = null
     private var camera: Camera? = null
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
@@ -161,6 +181,41 @@ class CameraController(private val context: Context) {
                                     CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
                                     fps)
                         }
+                        // v1.5.14 stabilisasi HAL untuk preview:
+                        // EIS (CONTROL_VIDEO_STABILIZATION) + OIS
+                        // hanya bila karakteristik kamera
+                        // menyatakan mendukungnya — tidak dipaksa
+                        // ke HAL yang tidak punya modenya. Ini
+                        // stabilisasi sungguhan di ISP/lensa,
+                        // menggantikan peran kompensasi display
+                        // yang kini sangat diredam.
+                        if (info != null) {
+                            val c2 = Camera2CameraInfo.from(info)
+                            val modes = HalStabilizationLogic.pick(
+                                c2.getCameraCharacteristic(
+                                    CameraCharacteristics
+                                        .CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+                                    ?.toList(),
+                                c2.getCameraCharacteristic(
+                                    CameraCharacteristics
+                                        .LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                                    ?.toList())
+                            val ext = Camera2Interop.Extender(previewBuilder)
+                            if (modes.videoStabilization) {
+                                ext.setCaptureRequestOption(
+                                    CaptureRequest
+                                        .CONTROL_VIDEO_STABILIZATION_MODE,
+                                    CaptureRequest
+                                        .CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                            }
+                            if (modes.opticalStabilization) {
+                                ext.setCaptureRequestOption(
+                                    CaptureRequest
+                                        .LENS_OPTICAL_STABILIZATION_MODE,
+                                    CaptureRequest
+                                        .LENS_OPTICAL_STABILIZATION_MODE_ON)
+                            }
+                        }
                     } catch (_: Throwable) { /* bonus kelancaran saja */ }
                 } catch (_: Throwable) { /* universal: tanpa sinyal ini tetap jalan */ }
                 preview = previewBuilder.build()
@@ -224,6 +279,20 @@ class CameraController(private val context: Context) {
                                 CaptureRequest.NOISE_REDUCTION_MODE,
                                 CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
                         }
+                        // v1.5.14 OIS jepretan bila lensa
+                        // mendukungnya (EIS video tidak berlaku
+                        // untuk foto diam).
+                        val oisModes = c2.getCameraCharacteristic(
+                            CameraCharacteristics
+                                .LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                        if (HalStabilizationLogic.pick(null,
+                                oisModes?.toList()).opticalStabilization) {
+                            extender.setCaptureRequestOption(
+                                CaptureRequest
+                                    .LENS_OPTICAL_STABILIZATION_MODE,
+                                CaptureRequest
+                                    .LENS_OPTICAL_STABILIZATION_MODE_ON)
+                        }
                     }
                 } catch (_: Throwable) { /* bonus saja, bukan syarat */ }
                 imageCapture = captureBuilder.build()
@@ -234,6 +303,69 @@ class CameraController(private val context: Context) {
                 if (flashOn && !hasFlashUnit()) {
                     imageCapture?.flashMode = ImageCapture.FLASH_MODE_OFF
                 }
+                // v1.5.13 terapkan ulang target zoom/EV pilihan
+                // pengguna ke kamera hasil bind (dijepit rentang
+                // nyata lensa ini; nilai terjepit diadopsi sebagai
+                // target baru agar selaras penjepitan UI), lalu
+                // kunci AF/AE: hanya untuk kamera yang sama,
+                // kamera berbeda = lepas + titik lama dibersihkan.
+                val sameCamera = boundLensFacing == lensFacing
+                boundLensFacing = lensFacing
+                if (!sameCamera) {
+                    lastFocusPoint = null
+                    lockPoint = null
+                }
+                var zoomMin = 1f; var zoomMax = 1f
+                try {
+                    val zs = camera?.cameraInfo?.zoomState?.value
+                    if (zs != null) { zoomMin = zs.minZoomRatio; zoomMax = zs.maxZoomRatio }
+                } catch (_: Throwable) {}
+                try {
+                    val applyZoom = RebindLogic.zoomToApply(
+                        targetZoomRatio, zoomMax)
+                    targetZoomRatio = applyZoom
+                    camera?.cameraControl?.setZoomRatio(applyZoom)
+                    lastSentZoom = applyZoom
+                } catch (_: Throwable) {}
+                var evMin = 0; var evMax = 0; var evStep = 0f
+                var evSupported = false
+                try {
+                    val es = camera?.cameraInfo?.exposureState
+                    if (es != null && es.isExposureCompensationSupported) {
+                        evSupported = true
+                        evMin = es.exposureCompensationRange.lower
+                        evMax = es.exposureCompensationRange.upper
+                        evStep = es.exposureCompensationStep.toFloat()
+                    }
+                } catch (_: Throwable) {}
+                try {
+                    val applyEv = RebindLogic.evIndexToApply(
+                        targetEvIndex, evMin, evMax, evSupported)
+                    targetEvIndex = applyEv
+                    if (evSupported) camera?.cameraControl
+                        ?.setExposureCompensationIndex(applyEv)
+                } catch (_: Throwable) {}
+                val previousLock = lockState
+                val reapplyResult = if (RebindLogic.shouldReapplyLock(
+                        sameCamera, previousLock)) {
+                    val point = lockPoint
+                    val cam = camera
+                    if (point != null && cam != null)
+                        applyLockMetering(cam, point)
+                    else AfAeLock.UNSUPPORTED
+                } else null
+                val finalLock = RebindLogic.lockAfterRebind(
+                    sameCamera, previousLock, reapplyResult)
+                if (finalLock != previousLock) {
+                    lockState = finalLock
+                    if (!AfAeLogic.isLocked(finalLock)) lockPoint = null
+                    try { onAfAeLockChanged?.invoke(finalLock) }
+                    catch (_: Throwable) {}
+                }
+                // v1.5.12 laporkan kemampuan zoom + EV nyata agar UI
+                // jujur (slider maks 10x atau maks perangkat).
+                onZoomRange?.invoke(zoomMin, zoomMax)
+                onExposureRange?.invoke(evMin, evMax, evStep)
             } catch (t: Throwable) { onError("Kamera tidak tersedia: ${t.message}") }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -245,6 +377,9 @@ class CameraController(private val context: Context) {
         try { analysis?.clearAnalyzer() } catch (_: Throwable) {}
         try { analysisExecutor.shutdownNow() } catch (_: Throwable) {}
         onExposureSample = null
+        onZoomRange = null
+        onExposureRange = null
+        onAfAeLockChanged = null
     }
 
     fun toggleLens(owner: LifecycleOwner, previewView: PreviewView, analyzer: ImageAnalysis.Analyzer,
@@ -252,6 +387,18 @@ class CameraController(private val context: Context) {
                    profile: PerformanceProfile = PerformanceProfile.TINGGI) {
         lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
             CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+        // v1.5.13 ganti lensa (semantik v1.5.12 dipertahankan):
+        // zoom kembali 1x, kunci AF/AE lepas, titik fokus/kunci
+        // kamera lama dibersihkan. EV dipertahankan dan
+        // diterapkan ulang (terjepit) sesudah bind lensa baru.
+        targetZoomRatio = 1f
+        lastFocusPoint = null
+        lockPoint = null
+        if (lockState != AfAeLock.OFF) {
+            lockState = AfAeLock.OFF
+            try { onAfAeLockChanged?.invoke(AfAeLock.OFF) }
+            catch (_: Throwable) {}
+        }
         bind(owner, previewView, analyzer, onError, profile)
     }
 
@@ -284,9 +431,99 @@ class CameraController(private val context: Context) {
         try {
             val factory = previewView.meteringPointFactory
             val point = factory.createPoint(x, y)
+            lastFocusPoint = point
             val action = androidx.camera.core.FocusMeteringAction.Builder(point).build()
             camera?.cameraControl?.startFocusAndMetering(action)
         } catch (_: Throwable) {}
+    }
+
+    /** v1.5.12 zoom kamera (rasio); CameraX menerapkan ke preview
+     *  dan jepretan sekaligus, framing hasil sesuai yang terlihat.
+     *  v1.5.13: target selalu disimpan (diterapkan ulang sesudah
+     *  rebind, termasuk pilihan selama bind async), panggilan ke
+     *  HAL dilewati bila perubahan di bawah epsilon tak terlihat. */
+    fun setZoomRatio(ratio: Float) {
+        if (ratio <= 0f) return
+        targetZoomRatio = ratio
+        if (!ZoomLogic.shouldSendZoom(lastSentZoom, ratio)) return
+        try {
+            val cam = camera ?: return
+            cam.cameraControl.setZoomRatio(ratio)
+            lastSentZoom = ratio
+        } catch (_: Throwable) {}
+    }
+
+    /** v1.5.12 kompensasi EV per indeks langkah perangkat.
+     *  v1.5.13: target selalu disimpan agar pilihan selama bind
+     *  async / sesudah ganti lensa diterapkan ulang terjepit. */
+    fun setExposureIndex(index: Int) {
+        targetEvIndex = index
+        try {
+            val es = camera?.cameraInfo?.exposureState ?: return
+            if (!es.isExposureCompensationSupported) return
+            val clamped = index.coerceIn(
+                es.exposureCompensationRange.lower,
+                es.exposureCompensationRange.upper)
+            camera?.cameraControl?.setExposureCompensationIndex(clamped)
+        } catch (_: Throwable) {}
+    }
+
+    /**
+     * v1.5.12 kunci AF/AE tanpa auto-cancel; mengembalikan kunci
+     * yang benar-benar bisa diterapkan HAL, tidak mengklaim
+     * keduanya bila hanya satu yang didukung.
+     * v1.5.14 titik kunci = titik tekan lama persis yang
+     * diteruskan pemanggil, bukan titik tap-focus terakhir —
+     * kotak kunci yang tampil harus sama dengan titik metering
+     * yang benar-benar dikunci.
+     */
+    fun lockAfAe(previewView: PreviewView,
+                 centerX: Float, centerY: Float): AfAeLock {
+        return try {
+            val cam = camera ?: return AfAeLock.UNSUPPORTED
+            val point = previewView.meteringPointFactory
+                .createPoint(centerX, centerY)
+            lastFocusPoint = point
+            val lock = applyLockMetering(cam, point)
+            if (AfAeLogic.isLocked(lock)) {
+                // v1.5.13 simpan titik + keadaan kunci agar rebind
+                // kamera yang sama (ganti profil) bisa menerapkan
+                // ulang metering terkunci yang sama.
+                lockPoint = point
+                lockState = lock
+            }
+            lock
+        } catch (_: Throwable) { AfAeLock.UNSUPPORTED }
+    }
+
+    /** Pasang metering terkunci (tanpa auto-cancel) pada [point];
+     *  kembalikan kunci yang benar-benar didukung HAL. */
+    private fun applyLockMetering(
+        cam: Camera, point: androidx.camera.core.MeteringPoint): AfAeLock {
+        return try {
+            fun supported(flag: Int): Boolean = try {
+                cam.cameraInfo.isFocusMeteringSupported(
+                    androidx.camera.core.FocusMeteringAction.Builder(point, flag)
+                        .disableAutoCancel().build())
+            } catch (_: Throwable) { false }
+            val af = supported(androidx.camera.core.FocusMeteringAction.FLAG_AF)
+            val ae = supported(androidx.camera.core.FocusMeteringAction.FLAG_AE)
+            val lock = AfAeLogic.resolve(af, ae)
+            if (!AfAeLogic.isLocked(lock)) return lock
+            val flags = (if (af) androidx.camera.core.FocusMeteringAction.FLAG_AF else 0) or
+                (if (ae) androidx.camera.core.FocusMeteringAction.FLAG_AE else 0)
+            val action = androidx.camera.core.FocusMeteringAction
+                .Builder(point, flags).disableAutoCancel().build()
+            cam.cameraControl.startFocusAndMetering(action)
+            lock
+        } catch (_: Throwable) { AfAeLock.UNSUPPORTED }
+    }
+
+    /** Lepas kunci AF/AE; metering otomatis berjalan lagi. */
+    fun unlockAfAe() {
+        lockState = AfAeLock.OFF
+        lockPoint = null
+        try { camera?.cameraControl?.cancelFocusAndMetering() } catch (_: Throwable) {}
     }
 
     suspend fun capture(): Uri? = withTimeoutOrNull(20_000) {
