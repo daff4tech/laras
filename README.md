@@ -2,8 +2,8 @@
 
 > Sebelumnya FRAME AI — nama kini LARAS, dari "selaras": komposisi dan warna diseimbangkan AI. Repositori ini dipertahankan dari masa Frame; riwayat, release, dan CI tidak dibuat ulang.
 
-![Version](https://img.shields.io/badge/version-1.5.17-C9A15A)
-![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
+![Version](https://img.shields.io/badge/version-1.5.18-C9A15A)
+![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-14120F)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-14120F)
 ![Architecture](https://img.shields.io/badge/arch-armeabi--v7a%20%2B%20arm64--v8a-14120F)
 
@@ -67,7 +67,7 @@ OpenCV yang dilabeli jujur di UI — tidak ada hasil AI palsu.
 
 | | Dasar | AI lokal |
 |---|---|---|
-| Android | 8.0+ (API 26) | 10+ disarankan |
+| Android | 7.0+ (API 24) | 10+ disarankan |
 | RAM | 3 GB | 6 GB+ (8 GB ideal) |
 | Storage bebas | ±300 MB | 1–2 GB (model) |
 | Arsitektur | armeabi-v7a (arm32) / arm64-v8a | armeabi-v7a / arm64-v8a, model opsional diunduh pengguna |

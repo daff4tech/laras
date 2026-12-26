@@ -1,3 +1,20 @@
+# LARAS v1.5.18 (code32) — 2026-12-26
+
+Android 7 + pengerasan startup kamera. Package dan keystore sama:
+install menimpa v1.5.17, model terunduh tetap ada.
+
+- Minimal **Android 7.0 (API 24)**, turun dari 8.0. Fitur API
+  29/30/31 sudah dijaga cek versi; tidak ada dependensi yang
+  memaksa minSdk di atas 24.
+- Startup kamera bertingkat otomatis (keluhan tester Redmi
+  Note 14 5G stuck di awal): bind FULL (semua opsi HAL + analisis)
+  -> SIMPLE (tanpa opsi HAL tambahan) -> SAFE (preview + jepret
+  saja), watchdog preview 7 detik menaikkan tingkat bila frame
+  tidak mengalir, dan layar awal menampilkan status + tombol
+  Coba lagi / Buka Galeri alih-alih hitam diam.
+- Unit test 214/214. Belum teruji di HP fisik (Redmi Note 14 5G,
+  perangkat Android 7, regresi HP utama menunggu vonis).
+
 # LARAS v1.5.17 (code31) — 2026-12-26
 
 APK universal arm32 + arm64, dan perbaikan fitur AI yang tampil

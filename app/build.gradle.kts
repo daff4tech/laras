@@ -8,10 +8,10 @@ android {
     compileSdk = 34
     defaultConfig {
         applicationId = "com.df4tech.frameai"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 34
-        versionCode = 31
-        versionName = "1.5.17"
+        versionCode = 32
+        versionName = "1.5.18"
         // v1.5.17 APK universal: arm32 + arm64 dalam satu APK.
         // Semua dependensi native (CameraX, DataStore, graphics-path,
         // OpenCV, ML Kit, ONNX Runtime) menyediakan kedua ABI ini.

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.df4tech.frameai.core.camera.CameraController
+import com.df4tech.frameai.core.camera.StartupLogic
 import com.df4tech.frameai.core.camera.LevelLogic
 import com.df4tech.frameai.core.camera.PreviewStabilizer
 import com.df4tech.frameai.core.camera.ZoomLogic
@@ -86,6 +87,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import com.df4tech.frameai.core.storage.PhotoStore
 import androidx.compose.ui.draw.scale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 
@@ -150,6 +152,43 @@ fun CameraScreen(
     val controller = remember { CameraController(context) }
     DisposableEffect(controller) { onDispose { controller.close() } }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    // v1.5.18 watchdog startup: preview harus mengalir; bila tidak,
+    // tingkat kompatibilitas bind naik otomatis (keluhan stuck di
+    // awal / layar hitam di sebagian perangkat, mis. Redmi Note 14).
+    var previewStreaming by remember { mutableStateOf(false) }
+    var bindAttempt by remember { mutableStateOf(0) }
+    var startupFailed by remember { mutableStateOf(false) }
+    var startupDismissed by remember { mutableStateOf(false) }
+    var hasStreamedOnce by remember { mutableStateOf(false) }
+    DisposableEffect(previewView, owner) {
+        val pv = previewView
+        if (pv == null) { onDispose { } } else {
+            val observer = androidx.lifecycle.Observer<PreviewView.StreamState> { st ->
+                previewStreaming =
+                    st == PreviewView.StreamState.STREAMING
+                if (previewStreaming) {
+                    startupFailed = false; hasStreamedOnce = true
+                }
+            }
+            pv.previewStreamState.observe(owner, observer)
+            onDispose { pv.previewStreamState.removeObserver(observer) }
+        }
+    }
+    LaunchedEffect(hasPermission, bindAttempt) {
+        if (!hasPermission || previewStreaming) return@LaunchedEffect
+        delay(StartupLogic.WATCHDOG_MS)
+        if (previewStreaming) return@LaunchedEffect
+        val next = StartupLogic.watchdogAction(
+            previewStreaming, controller.currentBindLevel)
+        val pv = previewView
+        if (next != null && pv != null) {
+            controller.bind(owner, pv, vm.analyzer,
+                { vm.setError(it) }, profile, next)
+            bindAttempt++
+        } else if (next == null) {
+            startupFailed = true
+        }
+    }
     var capturing by remember { mutableStateOf(false) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     // v1.5.12 zoom pil/slider, kunci AF/AE, kompensasi EV.
@@ -770,6 +809,68 @@ fun CameraScreen(
                         onReset = {
                             evIndex = 0
                             controller.setExposureIndex(0) })
+                }
+            }
+        }
+
+        // v1.5.18: layar awal tidak lagi hitam diam — status
+        // menyiapkan kamera, lalu jalan keluar bila tetap gagal.
+        if (!previewStreaming && !startupDismissed &&
+            (!hasStreamedOnce || startupFailed)) {
+            Column(
+                Modifier.fillMaxSize().background(Glass.Ink)
+                    .padding(Glass.SpaceXl),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("LARAS", color = Glass.TextPrimary,
+                    fontSize = LarasType.Display,
+                    fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(Glass.SpaceLg))
+                if (!startupFailed) {
+                    CircularProgressIndicator(color = Glass.Accent)
+                    Spacer(Modifier.height(Glass.SpaceMd))
+                    Text(
+                        if (controller.currentBindLevel ==
+                            StartupLogic.LEVEL_FULL)
+                            "Menyiapkan kamera…"
+                        else "Mencoba mode kamera " +
+                            StartupLogic.levelLabel(
+                                controller.currentBindLevel) + "…",
+                        color = Glass.TextSecondary,
+                        fontSize = LarasType.Body)
+                } else {
+                    Text("Kamera belum bisa dibuka di perangkat ini.",
+                        color = Glass.TextSecondary,
+                        fontSize = LarasType.Body)
+                    Spacer(Modifier.height(Glass.SpaceMd))
+                    Button(onClick = {
+                        startupFailed = false
+                        previewView?.let {
+                            controller.bind(owner, it, vm.analyzer,
+                                { e -> vm.setError(e) }, profile,
+                                StartupLogic.LEVEL_FULL)
+                        }
+                        bindAttempt++
+                    }, modifier = Modifier.heightIn(min = Glass.ButtonHeight),
+                        shape = RoundedCornerShape(FrameRadius.Medium),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Glass.Accent,
+                            contentColor = Glass.OnAccent)) {
+                        Text("Coba lagi", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(Glass.Space12))
+                    OutlinedButton(onClick = onOpenGallery,
+                        modifier = Modifier.heightIn(min = Glass.TouchTarget),
+                        shape = RoundedCornerShape(FrameRadius.Medium),
+                        border = androidx.compose.foundation.BorderStroke(
+                            Glass.BorderHairline, Glass.Hairline)) {
+                        Text("Buka Galeri", color = Glass.TextPrimary)
+                    }
+                    Spacer(Modifier.height(Glass.Space12))
+                    TextButton(onClick = { startupDismissed = true },
+                        modifier = Modifier.heightIn(min = Glass.TouchTarget)) {
+                        Text("Tetap lanjut", color = Glass.TextSecondary)
+                    }
                 }
             }
         }

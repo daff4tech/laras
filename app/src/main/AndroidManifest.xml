@@ -4,7 +4,7 @@
     <!-- Network is used ONLY to download AI models (pinned URL + SHA-256).
          Photos are processed 100% on-device and never uploaded. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- MediaStore insert needs this on API 26-28; scoped storage covers 29+. -->
+    <!-- MediaStore insert needs this on API 24-28; scoped storage covers 29+. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <!-- Gallery (v1.5.0): browse device photos locally via MediaStore.

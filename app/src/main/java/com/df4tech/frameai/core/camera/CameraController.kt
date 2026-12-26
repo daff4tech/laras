@@ -83,9 +83,17 @@ class CameraController(private val context: Context) {
     var flashOn: Boolean = false; private set
     @Volatile private var targetRotation: Int = Surface.ROTATION_0
 
+    /** Tingkat bind terakhir yang dicoba (StartupLogic). */
+    @Volatile var currentBindLevel: Int = StartupLogic.LEVEL_FULL
+        private set
+
     fun bind(owner: LifecycleOwner, previewView: PreviewView, analyzer: ImageAnalysis.Analyzer,
              onError: (String) -> Unit,
-             profile: PerformanceProfile = PerformanceProfile.TINGGI) {
+             profile: PerformanceProfile = PerformanceProfile.TINGGI,
+             startLevel: Int = StartupLogic.LEVEL_FULL) {
+        val level = startLevel.coerceIn(
+            StartupLogic.LEVEL_FULL, StartupLogic.MAX_LEVEL)
+        currentBindLevel = level
         if (closed || analysisExecutor.isShutdown) {
             analysisExecutor = Executors.newSingleThreadExecutor(); closed = false
         }
@@ -124,13 +132,16 @@ class CameraController(private val context: Context) {
                                 AspectRatioStrategy
                                     .RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                             .setResolutionStrategy(ResolutionStrategy(
-                                Size(profile.previewWidth, profile.previewHeight),
+                                if (level == StartupLogic.LEVEL_FULL)
+                                    Size(profile.previewWidth, profile.previewHeight)
+                                else Size(1280, 720),
                                 ResolutionStrategy
                                     .FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
                             .build())
                 // Sinyal cahaya nyata untuk mode Adaptif: ISO +
                 // eksposur per frame preview, bila HAL menyediakannya.
                 try {
+                    if (StartupLogic.useHalExtras(level))
                     Camera2Interop.Extender(previewBuilder)
                         .setSessionCaptureCallback(
                             object : CameraCaptureSession.CaptureCallback() {
@@ -154,7 +165,11 @@ class CameraController(private val context: Context) {
                     // lantai <=30 agar AE tetap bebas di cahaya
                     // rendah; tidak ada -> 30; tidak didukung ->
                     // biarkan bawaan HAL.
+                    // v1.5.18: hanya tingkat FULL; tingkat kompatibel
+                    // melepas semua opsi HAL tambahan ini.
                     try {
+                        if (!StartupLogic.useHalExtras(level))
+                            throw IllegalStateException("mode kompatibel")
                         val info = provider.availableCameraInfos.firstOrNull {
                             try {
                                 Camera2CameraInfo.from(it)
@@ -220,7 +235,10 @@ class CameraController(private val context: Context) {
                 } catch (_: Throwable) { /* universal: tanpa sinyal ini tetap jalan */ }
                 preview = previewBuilder.build()
                     .also { it.setSurfaceProvider(previewView.surfaceProvider) }
-                analysis = ImageAnalysis.Builder()
+                // v1.5.18 tingkat SAFE: tanpa analisis subjek —
+                // kamera tetap bisa preview + jepret.
+                analysis = if (!StartupLogic.useAnalysis(level)) null
+                else ImageAnalysis.Builder()
                     .setTargetResolution(Size(profile.analysisWidth, profile.analysisHeight))
                     .setTargetRotation(targetRotation)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -231,7 +249,10 @@ class CameraController(private val context: Context) {
                     // v1.5.6: kualitas maksimum (bukan minimize
                     // latency) + JPEG 97 + resolusi 4:3 setinggi
                     // yang tersedia mendekati 4000x3000.
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setCaptureMode(
+                        if (level == StartupLogic.LEVEL_FULL)
+                            ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+                        else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .setJpegQuality(CaptureQuality.JPEG_QUALITY)
                     .setResolutionSelector(
                         ResolutionSelector.Builder()
@@ -249,6 +270,8 @@ class CameraController(private val context: Context) {
                 // mendukungnya (deteksi dari kamera searah lensa);
                 // tidak didukung = tidak dipaksa, universal tetap.
                 try {
+                    if (!StartupLogic.useHalExtras(level))
+                        throw IllegalStateException("mode kompatibel")
                     val info = provider.availableCameraInfos.firstOrNull {
                         try {
                             Camera2CameraInfo.from(it).getCameraCharacteristic(
@@ -297,7 +320,10 @@ class CameraController(private val context: Context) {
                 } catch (_: Throwable) { /* bonus saja, bukan syarat */ }
                 imageCapture = captureBuilder.build()
                 provider.unbindAll()
-                camera = provider.bindToLifecycle(owner, selector, preview, analysis, imageCapture)
+                camera = if (analysis != null)
+                    provider.bindToLifecycle(owner, selector, preview, analysis, imageCapture)
+                else
+                    provider.bindToLifecycle(owner, selector, preview, imageCapture)
                 // Flash preference may come from the other lens; if this lens has
                 // no flash unit, capture must not request FLASH_MODE_ON.
                 if (flashOn && !hasFlashUnit()) {
@@ -366,7 +392,14 @@ class CameraController(private val context: Context) {
                 // jujur (slider maks 10x atau maks perangkat).
                 onZoomRange?.invoke(zoomMin, zoomMax)
                 onExposureRange?.invoke(evMin, evMax, evStep)
-            } catch (t: Throwable) { onError("Kamera tidak tersedia: ${t.message}") }
+            } catch (t: Throwable) {
+                // v1.5.18: bind gagal tidak langsung menyerah —
+                // naik tingkat kompatibilitas dan coba lagi.
+                val next = StartupLogic.nextLevel(level)
+                if (next != null) bind(owner, previewView, analyzer,
+                    onError, profile, next)
+                else onError("Kamera tidak tersedia: ${t.message}")
+            }
         }, ContextCompat.getMainExecutor(context))
     }
 
