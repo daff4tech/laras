@@ -581,7 +581,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             "inpaint" -> "Hapus pengganggu"; else -> kind
         }
         aiCancel = false
-        _editor.update { it.copy(aiBusy = kind, aiProgress = 0f,
+        // v1.5.17: mulai dari tahap persiapan (1%), bukan 0% diam.
+        _editor.update { it.copy(aiBusy = kind,
+            aiProgress = AiMath.AI_PREP_LOAD,
             aiCancelling = false, message = if (
                 _profile.value.tier == PerfTier.RINGAN)
                 "$label… · profil Ringan, model besar bisa lambat"
@@ -597,14 +599,30 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             // aiBusy set forever: progress stuck at 0%, Batal and
             // Simpan dead until the editor was closed.
             var fullSrc: Bitmap? = null
+            // Progress tampil bertahap + monoton (AiMath): persiapan
+            // 1-5%, engine 0..1 dipetakan ke 5-98%. Didefinisikan di
+            // sini supaya fase muat/crop pun melapor, bukan diam 0%.
+            val stage: (Float) -> Unit = { p ->
+                _editor.update { cur ->
+                    if (cur.aiBusy == kind) cur.copy(
+                        aiProgress = AiMath.monotonicProgress(cur.aiProgress, p))
+                    else cur
+                }
+            }
+            val progress: (Float) -> Unit = { p ->
+                stage(AiMath.engineProgress(p))
+            }
             try {
                 // v1.5.6: AI bekerja dari crop resolusi penuh (cap
                 // 6000), bukan bitmap editor 1600px yang membuang
                 // detail sebelum model/fallback berjalan.
+                stage(AiMath.AI_PREP_LOAD)
                 val srcBmp = e.sourceUri?.let { uri ->
                     PhotoStore.loadBitmap(getApplication(), uri, maxDim = _profile.value.fullResMaxDim)
                 }?.also { fullSrc = it } ?: bmp
+                stage(AiMath.AI_PREP_CROP)
                 cropped = EnhanceEngine.cropAndEnhance(srcBmp, crop, currentParams(f, e))
+                stage(AiMath.AI_ENGINE_START)
                 if (cropped == null) {
                     note = "Crop tidak bisa disiapkan"
                 } else if (aiCancel) {
@@ -616,11 +634,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     work = w
                     val cappedNote = if (w !== cropped)
                         " (dibatasi ${_profile.value.aiWorkMaxLong}px)" else ""
-                    val progress: (Float) -> Unit = { p ->
-                        _editor.update { cur ->
-                            if (cur.aiBusy == kind) cur.copy(aiProgress = p) else cur
-                        }
-                    }
                     when (kind) {
                         "upscale" -> {
                             val file = modelFile("realesrgan-x4v3")
@@ -650,7 +663,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                                     note = if (file == null)
                                         "Upscale 2x (OpenCV) — unduh Real-ESRGAN untuk AI"
                                     else "Upscale 2x (OpenCV) — ${r?.note}"
+                                    // Fallback OpenCV satu panggilan:
+                                    // laporkan tahapnya, jangan diam.
+                                    progress(0.3f)
                                     out = OfflineEngine.upscale2x(cropped)
+                                    progress(0.95f)
                                     if (out == null) note = "Upscale gagal"
                                 }
                             }
@@ -672,7 +689,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                                 note = if (file == null)
                                     "Denoise selesai (OpenCV) — unduh SCUNet untuk AI"
                                 else "Denoise selesai (OpenCV) — ${r?.note}"
+                                progress(0.3f)
                                 out = OfflineEngine.denoiseStrong(w)
+                                progress(0.95f)
                                 if (out == null) note = "Denoise gagal"
                             }
                         }
@@ -691,7 +710,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                                 note = if (file == null)
                                     "Deblur OpenCV selesai — unduh NAFNet untuk AI"
                                 else "Deblur OpenCV selesai — ${r?.note}"
+                                progress(0.3f)
                                 out = OfflineEngine.sharpenLight(w)
+                                progress(0.95f)
                                 if (out == null) note = "Deblur gagal"
                             }
                         }
@@ -715,6 +736,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             // Single OpenCV call, no tiles: staged progress,
                             // cancel honored before it starts and its result
                             // discarded if Batal lands while it runs.
+                            progress(0.2f)
                             val d = OfflineEngine.edgeDistractors(e.subjects, e.primary)
                                 .firstOrNull()
                             if (d == null) note = "Tidak ada pengganggu di tepi"
@@ -727,6 +749,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                                     ((d.box.right - crop.left) / crop.width).coerceIn(0f, 1f),
                                     ((d.box.bottom - crop.top) / crop.height).coerceIn(0f, 1f))
                                 val res = OfflineEngine.inpaintBox(cropped, local)
+                                progress(0.95f)
                                 if (aiCancel) {
                                     res?.recycle()
                                     note = "Hapus pengganggu dibatalkan"
@@ -986,7 +1009,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         aiCancel = false
-        _editor.update { it.copy(aiBusy = "erase", aiProgress = 0f,
+        _editor.update { it.copy(aiBusy = "erase",
+            aiProgress = AiMath.AI_PREP_LOAD,
             aiCancelling = false, message = "Hapus objek…") }
         val gen = editorGeneration.get()
         val strokes = e.eraseStrokes
@@ -998,14 +1022,24 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             // Same v1.5.2 guarantee as runAiFeature: aiBusy/aiProgress
             // always reset, even on exception/OOM.
             var fullSrc: Bitmap? = null
+            val stage: (Float) -> Unit = { p ->
+                _editor.update { cur ->
+                    if (cur.aiBusy == "erase") cur.copy(
+                        aiProgress = AiMath.monotonicProgress(cur.aiProgress, p))
+                    else cur
+                }
+            }
             try {
                 // v1.5.6: AI bekerja dari crop resolusi penuh (cap
                 // 6000), bukan bitmap editor 1600px yang membuang
                 // detail sebelum model/fallback berjalan.
+                stage(AiMath.AI_PREP_LOAD)
                 val srcBmp = e.sourceUri?.let { uri ->
                     PhotoStore.loadBitmap(getApplication(), uri, maxDim = _profile.value.fullResMaxDim)
                 }?.also { fullSrc = it } ?: bmp
+                stage(AiMath.AI_PREP_CROP)
                 cropped = EnhanceEngine.cropAndEnhance(srcBmp, crop, currentParams(f, e))
+                stage(AiMath.AI_ENGINE_START)
                 if (cropped == null) {
                     note = "Crop tidak bisa disiapkan"
                 } else if (aiCancel) {
@@ -1016,9 +1050,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     val mask = AiMath.rasterizeStrokes(strokes, w.width, w.height)
                     val r = OnnxModels.erase(file, w, mask, { aiCancel },
                         threads = _profile.value.aiThreads) { p ->
-                        _editor.update { cur ->
-                            if (cur.aiBusy == "erase") cur.copy(aiProgress = p) else cur
-                        }
+                        stage(AiMath.engineProgress(p))
                     }
                     if (r.bitmap != null) {
                         note = "Objek dihapus (LaMa)" +

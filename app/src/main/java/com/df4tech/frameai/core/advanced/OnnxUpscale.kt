@@ -97,12 +97,15 @@ object OnnxUpscale {
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
         if (isCancelled()) return Outcome(null, "Dibatalkan", cancelled = true)
+        // v1.5.17: jangan laporkan 0f setelah sesi dibuat; tile
+        // pertama dilaporkan saat mulai, bukan hanya saat selesai.
+        onProgress(0.02f)
         env.createSession(modelFile.absolutePath, opts).use { session ->
             val inputName = session.inputNames.firstOrNull()
                 ?: return Outcome(null, "Model tidak valid")
-            onProgress(0f)
             for ((index, tile) in plan.tiles.withIndex()) {
                 if (isCancelled()) return Outcome(null, "Dibatalkan", cancelled = true)
+                onProgress(AiMath.tileStartProgress(index, plan.tiles.size))
                 val tw = tile.width
                 val th = tile.height
                 val input = FloatArray(3 * tw * th)

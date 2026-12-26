@@ -3,6 +3,8 @@ package com.df4tech.frameai.data
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.Process
+import com.df4tech.frameai.core.perf.AbiLogic
 import com.df4tech.frameai.core.perf.PerformanceLogic
 import com.df4tech.frameai.core.perf.PerformanceProfile
 
@@ -31,4 +33,11 @@ object DevicePerformance {
         return PerformanceLogic.detect(
             totalRam, Runtime.getRuntime().availableProcessors(), lowRam, soc)
     }
+
+    /** Label arsitektur proses saat ini, mis. "armeabi-v7a · 32-bit".
+     *  Diagnostik saja — tidak memengaruhi profil adaptif di atas. */
+    fun abiLabel(): String = try {
+        AbiLogic.label(Build.SUPPORTED_ABIS?.toList() ?: emptyList(),
+            Process.is64Bit())
+    } catch (_: Throwable) { "tidak diketahui" }
 }

@@ -10,9 +10,27 @@ android {
         applicationId = "com.df4tech.frameai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "1.5.16"
-        ndk { abiFilters += listOf("arm64-v8a") }
+        versionCode = 31
+        versionName = "1.5.17"
+        // v1.5.17 APK universal: arm32 + arm64 dalam satu APK.
+        // Semua dependensi native (CameraX, DataStore, graphics-path,
+        // OpenCV, ML Kit, ONNX Runtime) menyediakan kedua ABI ini.
+        // Profil performa TIDAK dipaksa Ringan oleh ABI — klasifikasi
+        // tetap adaptif dari RAM/core/SoC (PerformanceLogic.detect).
+        // Model AI berat tidak dibundel: hanya terpasang bila pengguna
+        // memilih mengunduhnya dari Pengaturan > Model AI.
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+    }
+    // Pinned debug keystore in the project: the default one lives in the
+    // builder's home (~/.android) and changes between machines/VMs, which
+    // breaks install-over updates with a signature mismatch.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("../debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
     buildTypes {
         release { isMinifyEnabled = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
@@ -43,8 +61,12 @@ dependencies {
     implementation("androidx.camera:camera-view:$camerax")
     implementation("com.google.mlkit:object-detection:17.0.2")
     implementation("org.opencv:opencv:4.10.0")
-    // ONNX Runtime Android 1.20.0 (Maven Central). abiFilters keeps arm64 only.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    // ONNX Runtime Android 1.20.0, official Maven Central AAR vendored
+    // locally for the offline build (SHA-1 3da954a75c5ef76db740648067831b1c4cdb29b9
+    // verified against Maven metadata 2026-12-22). AAR ini memuat
+    // jni/armeabi-v7a dan jni/arm64-v8a; abiFilters universal di atas
+    // mengambil keduanya.
+    implementation(files("libs/onnxruntime-android-1.20.0.aar"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
     testImplementation("junit:junit:4.13.2")

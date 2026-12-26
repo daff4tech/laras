@@ -113,12 +113,17 @@ object OnnxModels {
             val wgt = FloatArray(w * h)
             val tiles = AiMath.tilePlan(w, h, if (fixedTile) TILE else tileSize, overlap)
             if (tiles.isEmpty()) return Outcome(null, "Foto terlalu kecil")
+            // v1.5.17: buat sesi model besar bisa lama — laporkan tahap
+            // ini dan awal tiap tile, bukan hanya tile yang selesai,
+            // supaya tampilan tidak diam di 0% selama tile pertama.
+            onProgress(0.02f)
             env.createSession(modelFile.absolutePath, sessionOptions(threads)).use { session ->
                 val inputName = session.inputNames.firstOrNull()
                     ?: return Outcome(null, "Model tidak valid")
                 val inType = inputInfo(session, inputName)?.type
                 for ((index, tile) in tiles.withIndex()) {
                     if (isCancelled()) return Outcome(null, "Dibatalkan")
+                    onProgress(AiMath.tileStartProgress(index, tiles.size))
                     val tw = tile.width; val th = tile.height
                     val pw = if (fixedTile) TILE else AiMath.padToMultiple(tw, multiple)
                     val ph = if (fixedTile) TILE else AiMath.padToMultiple(th, multiple)
@@ -219,6 +224,10 @@ object OnnxModels {
         if (!modelFile.exists()) return Outcome(null, "Model belum terunduh")
         if (source.width < 8 || source.height < 8) return Outcome(null, "Foto terlalu kecil")
         return try {
+            // v1.5.17: dulu progress pertama baru dikirim setelah
+            // inferensi selesai (langsung 0,9) — colorize tampil
+            // stuck 0% sepanjang model berjalan.
+            onProgress(0.05f)
             val env = OrtEnvironment.getEnvironment()
             val size = 512
             val small = Bitmap.createScaledBitmap(source, size, size, true)
@@ -234,11 +243,13 @@ object OnnxModels {
             }
             var aPlane: FloatArray? = null
             var bPlane: FloatArray? = null
+            onProgress(0.15f)
             env.createSession(modelFile.absolutePath, sessionOptions(threads)).use { session ->
                 val inputName = session.inputNames.firstOrNull()
                     ?: return Outcome(null, "Model tidak valid")
                 val inType = inputInfo(session, inputName)?.type
                 if (isCancelled()) return Outcome(null, "Dibatalkan")
+                onProgress(0.3f)
                 makeTensor(env, input, longArrayOf(1, 3, size.toLong(), size.toLong()), inType)
                     .use { tensor ->
                         session.run(mapOf(inputName to tensor)).use { result ->
@@ -257,7 +268,7 @@ object OnnxModels {
                         }
                     }
             }
-            onProgress(0.9f)
+            onProgress(0.85f)
             val a = aPlane ?: return Outcome(null, "Output model kosong")
             val b = bPlane ?: return Outcome(null, "Output model kosong")
             val w = source.width; val h = source.height
@@ -265,7 +276,10 @@ object OnnxModels {
             source.getPixels(srcPx, 0, w, 0, 0, w, h)
             val outPx = IntArray(w * h)
             for (i in outPx.indices) {
-                if (i % (w * 64) == 0 && isCancelled()) return Outcome(null, "Dibatalkan")
+                if (i % (w * 64) == 0) {
+                    if (isCancelled()) return Outcome(null, "Dibatalkan")
+                    onProgress(0.85f + 0.13f * i / outPx.size.coerceAtLeast(1))
+                }
                 outPx[i] = AiMath.labToArgb(AiMath.labL(srcPx[i]), a[i], b[i])
             }
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -295,6 +309,7 @@ object OnnxModels {
         val bbox = AiMath.maskBbox(mask, w, h)
             ?: return Outcome(null, "Belum ada coretan")
         return try {
+            onProgress(0.05f)
             val env = OrtEnvironment.getEnvironment()
             val crop = AiMath.squareContext(bbox, w, h)
             val srcPx = IntArray(w * h)
@@ -340,7 +355,7 @@ object OnnxModels {
                 // Binarize mask for the model (soft edges live in compositing).
                 val maskInput = FloatArray(sizeW * size) { if (mP[it] > 0.05f) 1f else 0f }
                 if (isCancelled()) return Outcome(null, "Dibatalkan")
-                onProgress(0.2f)
+                onProgress(0.35f)
                 val imgTensor = makeTensor(env, imageInput,
                     longArrayOf(1, 3, size.toLong(), sizeW.toLong()),
                     inputInfo(session, imageName)?.type)

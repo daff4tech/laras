@@ -2,10 +2,10 @@
 
 > Sebelumnya FRAME AI — nama kini LARAS, dari "selaras": komposisi dan warna diseimbangkan AI. Repositori ini dipertahankan dari masa Frame; riwayat, release, dan CI tidak dibuat ulang.
 
-![Version](https://img.shields.io/badge/version-1.5.16-C9A15A)
+![Version](https://img.shields.io/badge/version-1.5.17-C9A15A)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-14120F)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-14120F)
-![Architecture](https://img.shields.io/badge/arch-arm64--v8a-14120F)
+![Architecture](https://img.shields.io/badge/arch-armeabi--v7a%20%2B%20arm64--v8a-14120F)
 
 Asisten foto AI untuk Android: jepret saja, AI yang memilih crop terbaik
 dan memperbagus gambarnya. **100% offline di perangkat** — tanpa biaya
@@ -13,9 +13,8 @@ API, tanpa iklan, tanpa akun, tanpa upload foto. Jaringan hanya dipakai
 untuk mengunduh model AI satu klik.
 
 Antarmuka Hybrid Premium Liquid Glass (arang hangat + satu aksen
-brass), navigasi **Kamera | Galeri** dengan Dynamic Island di atas (Pengaturan dari titik tiga, panel dua tahap seperempat lalu setengah layar — tidak pernah fullscreen), satu dashboard
-pemrosesan bertab **Crop | Warna | AI** dengan pil liquid glass yang
-meluncur beranimasi saat berganti tool, teks seperlunya.
+brass), navigasi **Kamera | Galeri | Pengaturan**, satu dashboard
+pemrosesan bertab **Crop | Warna | AI**, teks seperlunya. Pratinjau UI: [`docs/assets/pratinjau-ui-v1.5.0.html`](docs/assets/pratinjau-ui-v1.5.0.html).
 
 ## Fitur
 - **Crop AI** — deteksi subjek on-device (ML Kit + OpenCV), 3 kandidat
@@ -29,7 +28,7 @@ meluncur beranimasi saat berganti tool, teks seperlunya.
 - **Warna + AI Color Intelligence** — mode Manual | AI; AI menganalisis
   eksposur, white balance, kontras, clipping, saturasi, dan kulit di
   perangkat lalu merekomendasikan penyesuaian (tidak memaksa, manual
-  tetap utuh). Enhance terukur dari statistik foto: vibrance selektif
+  tetap utuh). Enhance terukur: enhance terukur dari statistik foto: vibrance selektif
   (kulit dilindungi), kurva kontras S, white balance parsial, preset
   Natural / Cinematic / Vivid / Mono, slider intensitas,
   tekan-tahan untuk banding sebelum/sesudah.
@@ -40,26 +39,6 @@ meluncur beranimasi saat berganti tool, teks seperlunya.
   Kelima model menjalankan inferensi AI sungguhan di perangkat:
   Real-ESRGAN upscale, LaMa hapus objek (coret manual), SCUNet denoise,
   NAFNet deblur, DDColor colorize.
-- **Adaptif cahaya-rendah** — minim cahaya terdeteksi otomatis (tanpa
-  mode Malam manual); jepret menumpuk 3/5/7 frame selaras untuk
-  menekan noise sambil menjaga tekstur, dengan fallback jujur ke
-  frame tertajam bila goyang/gagal.
-- **Detail setara kamera bawaan** — jepret kualitas maksimum,
-  JPEG 97, slider Detail di tab Warna, AI bekerja dari crop
-  resolusi penuh; karakter warna LARAS dipertahankan.
-- **Profil performa adaptif Ringan/Standar/Tinggi untuk perangkat lemah (mode kamera diringankan otomatis). Horizon assist + water level** — garis horizon mengikuti kemiringan
-  perangkat dan berubah warna saat benar-benar level, tabung water
-  level vertikal simetris di tepi kiri-kanan viewfinder, pratinjau
-  yang lebih mulus, dan stabilisasi goyangan tampilan; semuanya bisa
-  dimatikan di Pengaturan > Kamera.
-- **Kontrol kamera pola kamera bawaan** — putar kamera kiri, shutter
-  tengah, thumbnail hasil terakhir kanan; pil zoom ringkas 1x|2x yang
-  morph jadi slider logaritmik sampai maks perangkat; tekan lama di
-  viewfinder mengunci AF/AE dan memunculkan slide bar kecerahan
-  (default bersih tanpa slider); stabilisasi viewfinder ditulis ulang
-  (low-pass + deadband + spring teredam kritis + EIS/OIS bila HAL
-  mendukung) agar tidak bergetar; panel Pengaturan bisa di-scroll
-  dengan subkategori ikon saja.
 - **Tentang** — pengenalan aplikasi & developer DF4TECH dengan logo
   dan banner resmi, dari Pengaturan.
 - Hasil disimpan sebagai JPEG terpisah ke `Pictures/LARAS`;
@@ -76,6 +55,9 @@ meluncur beranimasi saat berganti tool, teks seperlunya.
 | NAFNet (OpenCV Zoo) | Deblur AI | 91,7 MB | MIT | Berjalan (ONNX) |
 
 Total kelimanya 500,7 MB; unduh per fitur sesuai kebutuhan.
+Model AI berat bersifat **opsional**: tidak dibundel di APK dan hanya
+terpasang bila pengguna memilih mengunduhnya. Tanpa model, kamera,
+galeri, dan editor dasar tetap berjalan.
 Sumber dan checksum tiap model ada di
 `app/src/main/java/com/df4tech/frameai/data/ModelManager.kt` dan
 [`docs/MODEL-LICENSES.md`](docs/MODEL-LICENSES.md). Bila model belum terunduh atau inferensi gagal, fitur memakai fallback
@@ -88,7 +70,11 @@ OpenCV yang dilabeli jujur di UI — tidak ada hasil AI palsu.
 | Android | 8.0+ (API 26) | 10+ disarankan |
 | RAM | 3 GB | 6 GB+ (8 GB ideal) |
 | Storage bebas | ±300 MB | 1–2 GB (model) |
-| Arsitektur | arm64-v8a | arm64-v8a |
+| Arsitektur | armeabi-v7a (arm32) / arm64-v8a | armeabi-v7a / arm64-v8a, model opsional diunduh pengguna |
+
+APK bersifat universal: satu APK yang sama untuk perangkat arm32 dan
+arm64. Profil performa (Ringan/Standar/Tinggi) tetap adaptif mengikuti
+RAM dan SoC perangkat — tidak dipaksa Ringan hanya karena arm32.
 
 ## Install
 
@@ -117,16 +103,9 @@ build debug memakai debug keystore bawaan Android Studio/Gradle.
 
 ## Status jujur
 
-- **Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB, Android 16).**
-  Tester pertama di Helio G35 RAM 4 GB melaporkan mode kamera terasa
-  lebih ringan dengan profil Ringan; perangkat lain belum diuji.
-- v1.5.16 lulus 203/203 unit test dan build terverifikasi. v1.5.15
-  adalah refinement UI menyeluruh (design system terpusat, target
-  sentuh 48dp, label aksesibilitas; audit di
-  `docs/UI-AUDIT-v1.5.15.md`) dan v1.5.16 memperbaiki regresinya:
-  panel dashboard Editor kembali bertinggi pasti sehingga preview
-  foto tidak lagi tertutup dashboard. v1.5.16 belum teruji di HP
-  fisik; vonis akhir di perangkat pengguna.
+- **Berjalan sempurna di Infinix NOTE 50X 5G (Dimensity 7300, RAM 8 GB, Android 16). Belum diuji di perangkat lain.**
+- v1.4.0 lulus 50/50 unit test dan build terverifikasi. Lihat
+  [`docs/TEST-REPORT-v1.4.0.md`](docs/TEST-REPORT-v1.4.0.md).
 - Spesifikasi minimum di atas adalah estimasi; perangkat selain
   Infinix NOTE 50X 5G belum diuji, jadi kecepatan inferensi dan
   pengalaman di perangkat lain bisa berbeda.
@@ -151,7 +130,7 @@ sebelum membuka PR.
 
 ## Kredit & lisensi
 
-LARAS berlisensi [MIT](LICENSE) — Copyright (c) 2026 DF4TECH.
+FRAME AI berlisensi [MIT](LICENSE) — Copyright (c) 2026 DF4TECH.
 Silakan gunakan, ubah, dan distribusikan sesuai ketentuan lisensi tersebut.
 
 Model dan library pihak ketiga tetap milik pemiliknya masing-masing:

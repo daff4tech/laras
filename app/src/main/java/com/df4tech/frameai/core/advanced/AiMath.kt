@@ -331,6 +331,36 @@ object AiMath {
     fun tileProgress(done: Int, total: Int): Float =
         if (total <= 0) 1f else (done.toFloat() / total).coerceIn(0f, 1f)
 
+    // ---- v1.5.17: progress tidak boleh diam di 0% ----
+    // Akar keluhan "fitur AI stuck 0%": fase persiapan (muat foto
+    // resolusi penuh + crop) tidak melaporkan apa-apa, tile pertama
+    // baru dilaporkan SETELAH selesai, colorize baru melapor setelah
+    // inferensi tuntas, dan fallback OpenCV tidak melapor sama sekali.
+    // Skema bertahap: persiapan 1-5%, mesin AI (0..1 dari engine)
+    // dipetakan ke 5-98%, 100% hanya saat hasil benar-benar diterapkan
+    // (state dibersihkan pemanggil). Persen di dalam satu tile /
+    // inferensi tunggal adalah estimasi tahap, bukan klaim presisi.
+    const val AI_PREP_LOAD = 0.01f
+    const val AI_PREP_CROP = 0.03f
+    const val AI_ENGINE_START = 0.05f
+    const val AI_ENGINE_END = 0.98f
+
+    /** Petakan progress engine 0..1 ke rentang tampil 5-98%. */
+    fun engineProgress(engine: Float): Float =
+        AI_ENGINE_START + (AI_ENGINE_END - AI_ENGINE_START) *
+            engine.coerceIn(0f, 1f)
+
+    /** Progress saat tile [index] MULAI dikerjakan: titik tengah tile,
+     *  supaya tile pertama yang lama tidak tampil 0% sepanjang jalan. */
+    fun tileStartProgress(index: Int, total: Int): Float =
+        if (total <= 0) 1f
+        else ((index.coerceIn(0, total - 1) + 0.5f) / total).coerceIn(0f, 1f)
+
+    /** Progress tampil tidak pernah mundur (mis. fallback OpenCV yang
+     *  mulai setelah mesin AI gagal di tengah jalan). */
+    fun monotonicProgress(current: Float?, next: Float): Float =
+        maxOf(current ?: 0f, next.coerceIn(0f, 1f))
+
     enum class UpscaleAction { USE_AI, FALLBACK, CANCELLED }
 
     /** Batal always wins while busy and must never fall through to the

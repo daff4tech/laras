@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.df4tech.frameai.data.AiModel
 import com.df4tech.frameai.data.CrashReporter
+import com.df4tech.frameai.data.DevicePerformance
 import com.df4tech.frameai.data.ModelStatus
 import com.df4tech.frameai.core.perf.PerfMode
 import com.df4tech.frameai.core.perf.PerfTier
@@ -118,6 +119,14 @@ fun SettingsScreen(
 
         if (category == null || category == SettingsCategory.MODEL) {
         SectionLabel("MODEL AI")
+        Spacer(Modifier.height(Glass.SpaceSm))
+        // v1.5.17: model AI berat opsional — hanya terpasang bila
+        // pengguna memilih mengunduhnya. Tanpa model pun kamera,
+        // galeri, dan editor dasar tetap berjalan (termasuk arm32).
+        Text("Opsional: hanya terpasang bila kamu mengunduhnya. " +
+            "Tanpa model, kamera dan editor dasar tetap jalan.",
+            color = Glass.TextMuted, fontSize = LarasType.Label,
+            lineHeight = LarasType.LineLabel)
         Spacer(Modifier.height(Glass.SpaceSm))
         val missing = models.filter { !it.installed }
         if (missing.isNotEmpty()) {
@@ -242,6 +251,11 @@ fun SettingsScreen(
                     PerfTier.RINGAN -> "Ringan"
                     PerfTier.STANDAR -> "Standar"
                     PerfTier.TINGGI -> "Tinggi" },
+                color = Glass.TextMuted, fontSize = LarasType.Label)
+            // v1.5.17: arsitektur proses (arm32/arm64) untuk laporan
+            // tester. Diagnostik saja — profil di atas tetap adaptif
+            // dari RAM/SoC, tidak dipaksa oleh ABI.
+            Text("Arsitektur: " + remember { DevicePerformance.abiLabel() },
                 color = Glass.TextMuted, fontSize = LarasType.Label)
             Spacer(Modifier.height(Glass.SpaceSm))
             Row(Modifier.fillMaxWidth(),

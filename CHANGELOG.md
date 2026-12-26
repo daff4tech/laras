@@ -1,3 +1,76 @@
+# LARAS v1.5.17 (code31) — 2026-12-26
+
+APK universal arm32 + arm64, dan perbaikan fitur AI yang tampil
+stuck 0%. Package dan keystore sama dengan v1.5.16: install
+menimpa, model terunduh tetap ada. Dirilis ke GitHub atas perintah pengguna.
+
+## 1. APK universal armeabi-v7a + arm64-v8a
+
+- `abiFilters` kini `armeabi-v7a` + `arm64-v8a`. Semua dependensi
+  native (CameraX, DataStore, graphics-path, OpenCV, ML Kit, ONNX
+  Runtime) terbukti menyediakan kedua ABI; APK berisi 8 library
+  `.so` untuk masing-masing ABI, dan library arm32 terverifikasi
+  ELF 32-bit ARM.
+- Perangkat Android 32-bit (mis. Redmi A1, Android 12 Go) kini bisa
+  memasang LARAS; sebelumnya ditolak "tidak kompatibel" karena APK
+  hanya berisi library arm64.
+- **Klasifikasi performa tidak dipaksa Ringan oleh ABI** (keputusan
+  user 2026-12-26): Ringan/Standar/Tinggi tetap adaptif dari
+  RAM/core/SoC. Redmi A1 masuk Ringan karena RAM 2–3 GB + Helio
+  A22, bukan karena arm32-nya.
+- **Model AI berat tetap opsional**: tidak dibundel, hanya terpasang
+  bila pengguna memilih mengunduhnya di Pengaturan > Model AI.
+  Tanpa model, kamera/galeri/editor dasar tetap jalan dan fitur AI
+  memakai fallback OpenCV berlabel jujur (kecuali colorize/hapus
+  objek yang meminta unduh dulu).
+- Pengaturan menampilkan label arsitektur proses, mis.
+  "armeabi-v7a · 32-bit", untuk laporan tester.
+- Ukuran APK naik 65 MB → 99 MB karena library arm32 ikut dibundel.
+
+## 2. Fitur AI tidak lagi diam di 0%
+
+Akar masalahnya berbeda per fitur:
+
+- **Colorize**: progress pertama baru dikirim setelah inferensi
+  selesai (langsung 90%) — selama model jalan tampilannya 0%.
+- **Denoise/Deblur/Upscale**: progress baru bergerak setelah tile
+  pertama selesai; tile pertama bisa lama. Fallback OpenCV tidak
+  mengirim progress sama sekali.
+- **Hapus objek (LaMa)**: diam di 0% selama persiapan.
+- **Semua fitur**: fase muat foto resolusi penuh + crop sebelum
+  mesin AI mulai tidak melaporkan apa-apa.
+
+Perbaikan — progress bertahap dan monoton:
+
+- Persiapan (muat foto → crop) tampil 1% → 3% → 5%.
+- Progress mesin AI dipetakan ke 5–98%; 100% tidak pernah tampil
+  sebelum hasil benar-benar diterapkan.
+- Tile dilaporkan saat **mulai** dikerjakan (titik tengah tile),
+  bukan hanya saat selesai; pembuatan sesi model ikut dilaporkan.
+- Colorize/LaMa melaporkan tahap persiapan → inferensi → gabung
+  hasil; fallback OpenCV melaporkan tahap mulai/selesainya.
+- Progress tidak pernah mundur, mis. saat fallback OpenCV mulai
+  setelah mesin AI gagal di tengah jalan.
+- Persen di dalam satu tile/inferensi tunggal adalah estimasi
+  tahap, bukan klaim presisi — yang dijamin: tidak diam di 0% dan
+  selalu bergerak maju antar-tahap.
+
+## Verifikasi
+
+- Unit test **210/210 lolos** (7 tes baru v1.5.17: pengenalan
+  arm32, klasifikasi tetap adaptif, progress tidak 0%/100% dini,
+  tile pertama melapor saat mulai, progress monoton).
+- APK: `com.df4tech.frameai` versionCode 31 versionName 1.5.17,
+  minSdk 26, 8 `.so` armeabi-v7a (ELF 32-bit ARM) + 8 `.so`
+  arm64-v8a, sertifikat identik v1.5.16.
+- SHA-256 APK:
+  `37991f000e87af035ae126fe29844658b80650976feffb72249443bcd4ceb073`
+- **Belum teruji di HP fisik**, terutama: install + jalan di Redmi
+  A1 (arm32), kecepatan AI di arm32 bila model diunduh, dan rasa
+  progress barunya di Dimensity 7300. Lihat skrip uji HP.
+
+---
+
 # LARAS v1.5.16 (code30) — 2026-12-24
 
 Perbaikan regresi v1.5.15 dari laporan uji HP pengguna: preview
